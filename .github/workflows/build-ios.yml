@@ -34,8 +34,7 @@ jobs:
           if ! xcodebuild test \
             -project TafkeekKeyboardiOS.xcodeproj \
             -scheme TafkeekKeyboardiOS \
-            -destination "$DEST_ARG" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test_output.log; then
+            -destination "$DEST_ARG" 2>&1 | tee test_output.log; then
             (grep -iE "error:|fatal error:|failed|xctassert" test_output.log || tail -n 25 test_output.log) | tail -n 25 | while IFS= read -r line; do
               echo "::error::$line"
             done
