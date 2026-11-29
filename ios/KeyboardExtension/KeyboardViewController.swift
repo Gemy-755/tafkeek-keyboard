@@ -929,52 +929,52 @@ final class KeyboardViewController: UIInputViewController {
 
         // Modes
         let r1 = makeSettingsRow([
-            ("تفكيك", prefs.mode == .split) { [weak self] in self?.selectMode(.split) },
-            ("عواصم", prefs.mode == .capitals) { [weak self] in self?.selectMode(.capitals) },
-            ("عادي", prefs.mode == .normal) { [weak self] in self?.selectMode(.normal) }
+            ("تفكيك", prefs.mode == .split, { [weak self] in self?.selectMode(.split) }),
+            ("عواصم", prefs.mode == .capitals, { [weak self] in self?.selectMode(.capitals) }),
+            ("عادي", prefs.mode == .normal, { [weak self] in self?.selectMode(.normal) })
         ])
         let r2 = makeSettingsRow([
-            ("أوتوبيس", prefs.mode == .wordGame) { [weak self] in self?.selectMode(.wordGame) },
-            ("مبعثرة", prefs.mode == .unscramble) { [weak self] in self?.selectMode(.unscramble) },
-            ("حاسبة", prefs.mode == .calculator) { [weak self] in self?.selectMode(.calculator) }
+            ("أوتوبيس", prefs.mode == .wordGame, { [weak self] in self?.selectMode(.wordGame) }),
+            ("مبعثرة", prefs.mode == .unscramble, { [weak self] in self?.selectMode(.unscramble) }),
+            ("حاسبة", prefs.mode == .calculator, { [weak self] in self?.selectMode(.calculator) })
         ])
         settingsStack.addArrangedSubview(r1)
         settingsStack.addArrangedSubview(r2)
 
         // Size
         let szRow = makeSettingsRow(KeyboardSize.allCases.map { sz in
-            ("حجم: \(sz.labelAr)", prefs.keyboardSize == sz) { [weak self] in
+            ("حجم: \(sz.labelAr)", prefs.keyboardSize == sz, { [weak self] in
                 self?.prefs.keyboardSize = sz
                 self?.rebuildKeys()
                 self?.rebuildSettingsPanel()
-            }
+            })
         })
         settingsStack.addArrangedSubview(szRow)
 
         // Touch sensitivity & Auto-correct
         let touchRow = makeSettingsRow([
-            ("⚡ لمس فوري", prefs.fastTouchOnDown) { [weak self] in
+            ("⚡ لمس فوري", prefs.fastTouchOnDown, { [weak self] in
                 self?.prefs.fastTouchOnDown = true
                 self?.rebuildKeys()
                 self?.rebuildSettingsPanel()
-            },
-            ("👆 لمس قياسي", !prefs.fastTouchOnDown) { [weak self] in
+            }),
+            ("👆 لمس قياسي", !prefs.fastTouchOnDown, { [weak self] in
                 self?.prefs.fastTouchOnDown = false
                 self?.rebuildKeys()
                 self?.rebuildSettingsPanel()
-            },
-            ("تصحيح بالمسطرة", prefs.autoCorrectEnabled) { [weak self] in
+            }),
+            ("تصحيح بالمسطرة", prefs.autoCorrectEnabled, { [weak self] in
                 self?.prefs.autoCorrectEnabled.toggle()
                 self?.rebuildSettingsPanel()
-            }
+            })
         ])
         settingsStack.addArrangedSubview(touchRow)
 
         let delayRow = makeSettingsRow([150, 220, 320, 450].map { ms in
-            ("\(ms)ms", prefs.longPressDelayMs == ms) { [weak self] in
+            ("\(ms)ms", prefs.longPressDelayMs == ms, { [weak self] in
                 self?.prefs.longPressDelayMs = ms
                 self?.rebuildSettingsPanel()
-            }
+            })
         })
         settingsStack.addArrangedSubview(delayRow)
 
@@ -984,14 +984,14 @@ final class KeyboardViewController: UIInputViewController {
                 let c = prefs.getGameCategoryCount(cat)
                 let sp = prefs.getGameCategorySplit(cat)
                 let catRow = makeSettingsRow([
-                    ("\(cat.labelAr): \(c)", c > 0) { [weak self] in
+                    ("\(cat.labelAr): \(c)", c > 0, { [weak self] in
                         self?.prefs.setGameCategoryCount(cat, (c + 1) % 3)
                         self?.rebuildSettingsPanel()
-                    },
-                    (sp ? "مفكك" : "عادي", sp) { [weak self] in
+                    }),
+                    (sp ? "مفكك" : "عادي", sp, { [weak self] in
                         self?.prefs.setGameCategorySplit(cat, !sp)
                         self?.rebuildSettingsPanel()
-                    }
+                    })
                 ])
                 settingsStack.addArrangedSubview(catRow)
             }

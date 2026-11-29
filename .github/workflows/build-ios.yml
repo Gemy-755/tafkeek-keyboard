@@ -45,7 +45,8 @@ jobs:
       - name: Build Unsigned Release App Bundle
         working-directory: ios
         run: |
-          xcodebuild build \
+          set -o pipefail
+          if ! xcodebuild build \
             -project TafkeekKeyboardiOS.xcodeproj \
             -scheme TafkeekKeyboardiOS \
             -sdk iphoneos \
@@ -53,7 +54,12 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO 2>&1 | tee build_output.log; then
+            (grep -iE "error:|fatal error:|failed" build_output.log || tail -n 25 build_output.log) | tail -n 25 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Package Unsigned IPA for Sideloadly / AltStore
         working-directory: ios
