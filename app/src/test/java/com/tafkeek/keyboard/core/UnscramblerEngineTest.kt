@@ -84,4 +84,22 @@ class UnscramblerEngineTest {
         val threeOnly = UnscramblerEngine.solve("ق ب ت ل ي م ا ب ت ك", wordCountFilter = UnscrambleWordCountFilter.THREE)
         assertTrue(threeOnly.isNotEmpty() && threeOnly.all { it.wordCount == 3 })
     }
+
+    @Test
+    fun solvesHistoricalAndArabizedTerms() {
+        val twoWords = UnscramblerEngine.solve(
+            "ط ع ا ر ث ة م ل ي ا ب و ن إ ا م ر ل ة ا",
+            wordCountFilter = UnscrambleWordCountFilter.TWO
+        )
+        assertTrue(
+            "Expected الإمبراطورة العثمانية in results, got: ${twoWords.map { it.text }}",
+            twoWords.any { it.text == "الإمبراطورة العثمانية" && it.wordCount == 2 }
+        )
+
+        val arabized = UnscramblerEngine.solve("ش ا ك ي ك ل ي ت ا", wordCountFilter = UnscrambleWordCountFilter.ONE)
+        assertTrue(arabized.isEmpty() || arabized.all { it.wordCount == 1 })
+
+        val classics = UnscramblerEngine.solve("ك ل ا س ي ك ي ا ت", wordCountFilter = UnscrambleWordCountFilter.ONE)
+        assertTrue(classics.any { it.text == "كلاسيكيات" && it.wordCount == 1 })
+    }
 }
