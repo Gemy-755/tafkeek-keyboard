@@ -985,11 +985,11 @@ final class KeyboardViewController: UIInputViewController {
                 let sp = prefs.getGameCategorySplit(cat)
                 let catRow = makeSettingsRow([
                     ("\(cat.labelAr): \(c)", c > 0, { [weak self] in
-                        self?.prefs.setGameCategoryCount(cat, (c + 1) % 3)
+                        self?.prefs.setGameCategoryCount(cat, count: (c + 1) % 3)
                         self?.rebuildSettingsPanel()
                     }),
                     (sp ? "مفكك" : "عادي", sp, { [weak self] in
-                        self?.prefs.setGameCategorySplit(cat, !sp)
+                        self?.prefs.setGameCategorySplit(cat, split: !sp)
                         self?.rebuildSettingsPanel()
                     })
                 ])
