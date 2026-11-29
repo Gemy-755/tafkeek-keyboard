@@ -24,7 +24,11 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          DEST=$(xcrun simctl list devices available iPhone | grep -oE '\([0-9A-F-]+\)' | head -n 1 | tr -d '()')
+          xcrun simctl list devices available iPhone
+          DEST=$(xcrun simctl list devices available iPhone | grep -E "iPhone (16|15|14)" | grep -oE '\([0-9A-F-]+\)' | head -n 1 | tr -d '()')
+          if [ -z "$DEST" ]; then
+            DEST=$(xcrun simctl list devices available iPhone | grep -oE '\([0-9A-F-]+\)' | head -n 1 | tr -d '()')
+          fi
           echo "Selected Simulator ID: $DEST"
           if [ -z "$DEST" ]; then
             DEST_ARG="platform=iOS Simulator,name=iPhone 16"
@@ -34,10 +38,14 @@ jobs:
           if ! xcodebuild test \
             -project TafkeekKeyboardiOS.xcodeproj \
             -scheme TafkeekKeyboardiOS \
-            -destination "$DEST_ARG" 2>&1 | tee test_output.log; then
-            (grep -iE "error:|fatal error:|failed|xctassert" test_output.log || tail -n 25 test_output.log) | tail -n 25 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            -destination "$DEST_ARG" \
+            -derivedDataPath build_sim 2>&1 | tee test_output.log; then
+            APPEX_INFO=$(plutil -p build_sim/Build/Products/Debug-iphonesimulator/TafkeekKeyboardiOS.app/PlugIns/TafkeekKeyboardExtension.appex/Info.plist 2>&1 | tr '\n' ' ')
+            CODESIGN_INFO=$(codesign -dvvv build_sim/Build/Products/Debug-iphonesimulator/TafkeekKeyboardiOS.app/PlugIns/TafkeekKeyboardExtension.appex 2>&1 | tr '\n' ' ')
+            echo "::error::APPEX_INFO: ${APPEX_INFO:0:600}"
+            echo "::error::APPEX_CODESIGN: ${CODESIGN_INFO:0:600}"
+            SUMMARY=$(grep -iv "FunctionName =" test_output.log | grep -iE -B 3 -A 3 "IXPlaceholder|Failed to set placeholder|NSUnderlyingError|NSLocalizedDescription|Failure Reason|error:|fatal error:|xctassert|TEST FAILED" | tail -n 35 | tr '\n' '|' | sed 's/  */ /g')
+            echo "::error::XCODE_DIAG: ${SUMMARY:0:1400}"
             exit 1
           fi
 
