@@ -20,10 +20,6 @@ targets:
       - path: Shared
     resources:
       - path: Resources/arabic_words.txt
-    info:
-      path: App/Info.plist
-    entitlements:
-      path: App/TafkeekKeyboardiOS.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios
@@ -41,13 +37,10 @@ targets:
       - path: Shared
     resources:
       - path: Resources/arabic_words.txt
-    info:
-      path: KeyboardExtension/Info.plist
-    entitlements:
-      path: KeyboardExtension/TafkeekKeyboardExtension.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios.extension
+        PRODUCT_MODULE_NAME: TafkeekKeyboardExtension
         INFOPLIST_FILE: KeyboardExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyboardExtension/TafkeekKeyboardExtension.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
