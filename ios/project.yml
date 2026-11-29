@@ -27,6 +27,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios
+        PRODUCT_MODULE_NAME: TafkeekKeyboardiOS
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/TafkeekKeyboardiOS.entitlements
     dependencies:
@@ -56,9 +57,6 @@ targets:
     platform: iOS
     sources:
       - path: Tests
-      - path: Shared
-    resources:
-      - path: Resources/arabic_words.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios.tests

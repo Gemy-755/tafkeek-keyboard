@@ -23,12 +23,21 @@ jobs:
       - name: Run iOS Unit Tests on Simulator
         working-directory: ios
         run: |
-          DEST=$(xcodebuild -showdestinations -project TafkeekKeyboardiOS.xcodeproj -scheme TafkeekKeyboardiOS | grep "platform:iOS Simulator" | grep -v "Placeholder" | head -n 1 | sed -E 's/.*id:([^,}]+).*/\1/')
-          xcodebuild test \
-            -project TafkeekKeyboardiOS.xcodeproj \
-            -scheme TafkeekKeyboardiOS \
-            -destination "platform=iOS Simulator,id=$DEST" \
-            CODE_SIGNING_ALLOWED=NO
+          DEST=$(xcrun simctl list devices available iPhone | grep -oE '\([0-9A-F-]+\)' | head -n 1 | tr -d '()')
+          echo "Selected Simulator ID: $DEST"
+          if [ -z "$DEST" ]; then
+            xcodebuild test \
+              -project TafkeekKeyboardiOS.xcodeproj \
+              -scheme TafkeekKeyboardiOS \
+              -destination "platform=iOS Simulator,name=iPhone 16" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild test \
+              -project TafkeekKeyboardiOS.xcodeproj \
+              -scheme TafkeekKeyboardiOS \
+              -destination "platform=iOS Simulator,id=$DEST" \
+              CODE_SIGNING_ALLOWED=NO
+          fi
 
       - name: Build Unsigned Release App Bundle
         working-directory: ios

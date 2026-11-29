@@ -126,22 +126,31 @@ final class AppViewModel: ObservableObject {
         voiceStatus = "🎙️ تكلّم الآن..."
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            guard let self else { return }
-            if let result {
-                let spoken = result.bestTranscription.formattedString
-                self.testInput = spoken
-                self.splitPreview = TextSplitter.splitText(spoken, wordSpacingMode: self.prefs.wordSpacingMode)
-                if result.isFinal {
-                    self.prefs.pendingVoiceText = spoken
-                    UIPasteboard.general.string = self.splitPreview
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let result {
+                    let spoken = result.bestTranscription.formattedString
+                    self.testInput = spoken
+                    self.splitPreview = TextSplitter.splitText(spoken, wordSpacingMode: self.prefs.wordSpacingMode)
+                    if result.isFinal {
+                        self.prefs.pendingVoiceText = spoken
+                        UIPasteboard.general.string = self.splitPreview
+                        self.stopVoiceCapture()
+                        self.voiceStatus = "✅ تم الحفظ والنسخ — ارجع للتطبيق الآخر"
+                    }
+                }
+                if error != nil {
                     self.stopVoiceCapture()
-                    self.voiceStatus = "✅ تم الحفظ والنسخ — ارجع للتطبيق الآخر"
                 }
             }
-            if error != nil {
-                self.stopVoiceCapture()
-            }
         }
+    }
+
+    func filteredCountries() -> [String] {
+        if countrySearch.isEmpty {
+            return CountryRepository.allCountries.prefix(20).map { "\($0.flag) \($0.nameAr) ← \($0.capitalAr)" }
+        }
+        return CountryRepository.search(countrySearch).prefix(25).map { "\($0.country.flag) \($0.displayCountry) ← \($0.displayCapital)" }
     }
 
     func stopVoiceCapture() {
@@ -239,15 +248,13 @@ struct ContentView: View {
 
                 Section("6. دليل الدول والعواصم (\(CountryRepository.allCountries.count))") {
                     TextField("ابحث بأول 3 حروف...", text: $vm.countrySearch)
-                    let matches = vm.countrySearch.isEmpty
-                        ? CountryRepository.allCountries.prefix(20).map { "\($0.flag) \($0.nameAr) ← \($0.capitalAr)" }
-                        : CountryRepository.search(vm.countrySearch).prefix(25).map { "\($0.country.flag) \($0.displayCountry) ← \($0.displayCapital)" }
-                    ForEach(matches, id: \.self) { item in
+                    ForEach(vm.filteredCountries(), id: \.self) { item in
                         Text(item)
                     }
                 }
             }
             .navigationTitle("كيبورد التفكيك")
         }
+        .navigationViewStyle(.stack)
     }
 }
