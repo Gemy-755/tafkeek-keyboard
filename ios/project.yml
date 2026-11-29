@@ -1,0 +1,80 @@
+name: TafkeekKeyboardiOS
+options:
+  bundleIdPrefix: com.tafkeek
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "15.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  TafkeekKeyboardiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+    resources:
+      - path: Resources/arabic_words.txt
+    info:
+      path: App/Info.plist
+    entitlements:
+      path: App/TafkeekKeyboardiOS.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/TafkeekKeyboardiOS.entitlements
+    dependencies:
+      - target: TafkeekKeyboardExtension
+
+  TafkeekKeyboardExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeyboardExtension
+      - path: Shared
+    resources:
+      - path: Resources/arabic_words.txt
+    info:
+      path: KeyboardExtension/Info.plist
+    entitlements:
+      path: KeyboardExtension/TafkeekKeyboardExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios.extension
+        INFOPLIST_FILE: KeyboardExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KeyboardExtension/TafkeekKeyboardExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  TafkeekKeyboardiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: Shared
+    resources:
+      - path: Resources/arabic_words.txt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tafkeek.keyboard.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: TafkeekKeyboardiOS
+
+schemes:
+  TafkeekKeyboardiOS:
+    build:
+      targets:
+        TafkeekKeyboardiOS: all
+        TafkeekKeyboardExtension: all
+        TafkeekKeyboardiOSTests: [test]
+    test:
+      targets:
+        - TafkeekKeyboardiOSTests
+    archive:
+      config: Release

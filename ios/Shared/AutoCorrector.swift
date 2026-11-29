@@ -1,0 +1,168 @@
+import Foundation
+
+public struct AutoCorrectResult {
+    public let replacement: String?
+    public let suggestions: [String]
+}
+
+public enum AutoCorrector {
+    private static let arabicDirectFixes: [String: String] = [
+        "انا": "أنا", "انت": "أنت", "انتي": "أنتِ", "انتم": "أنتم",
+        "احمد": "أحمد", "اكثر": "أكثر", "اقل": "أقل", "افضل": "أفضل",
+        "اول": "أول", "اخر": "آخر", "ايضا": "أيضاً", "احيانا": "أحياناً",
+        "اهلا": "أهلاً", "شكرا": "شكراً", "عفوا": "عفواً", "جدا": "جداً",
+        "فعلا": "فعلاً", "طبعا": "طبعاً", "دائما": "دائماً", "ابدا": "أبداً",
+        "اسف": "آسف", "الان": "الآن", "الى": "إلى", "الي": "إلى",
+        "اذا": "إذا", "ان": "أن", "لان": "لأن", "لانه": "لأنه",
+        "لاكن": "لكن", "هاذا": "هذا", "هزا": "هذا", "هاذه": "هذه",
+        "هذى": "هذه", "ذالك": "ذلك", "كذالك": "كذلك", "اللذي": "الذي",
+        "اللتي": "التي", "الذى": "الذي", "التى": "التي",
+        "انشاءالله": "إن شاء الله", "ماشاءالله": "ما شاء الله",
+        "اللسلام": "السلام", "السلاام": "السلام", "اسلام": "السلام",
+        "علليكم": "عليكم", "عليكوم": "عليكم", "عيكم": "عليكم",
+        "ورحمه": "ورحمة", "مرحبا": "مرحباً", "مرحباا": "مرحباً",
+        "ازيك": "إزيك", "ازاى": "إزاي", "ايه": "إيه", "امتى": "إمتى",
+        "انتا": "أنت", "هوا": "هو", "هيا": "هي", "اللى": "اللي",
+        "برنامح": "برنامج", "اعدادات": "إعدادات", "الاعدادات": "الإعدادات"
+    ]
+
+    private static let arabicDictionary: [String] = [
+        "السلام", "عليكم", "ورحمة", "الله", "وبركاته", "صباح", "الخير", "مساء", "النور",
+        "أهلاً", "مرحباً", "كيف", "حالك", "الحمد", "بخير", "شكراً", "عفواً",
+        "أنا", "أنت", "هو", "هي", "نحن", "هم", "هذا", "هذه", "ذلك", "تلك",
+        "الذي", "التي", "إلى", "على", "في", "عن", "مع", "اليوم", "غداً", "أمس", "الآن",
+        "جديد", "قديم", "كبير", "صغير", "جميل", "رائع", "ممتاز", "سريع", "مهم", "سهل",
+        "مصر", "القاهرة", "السعودية", "الرياض", "الإمارات", "دبي", "الكويت", "قطر",
+        "ما", "لا", "يا", "نعم", "طبعاً", "برنامج", "كيبورد", "تطبيق", "الإعدادات"
+    ]
+
+    private static let arabicWordSet: Set<String> = Set(arabicDictionary)
+
+    private static let englishDirectFixes: [String: String] = [
+        "teh": "the", "hte": "the", "adn": "and", "taht": "that", "wiht": "with",
+        "thsi": "this", "recieve": "receive", "beleive": "believe", "seperate": "separate",
+        "definately": "definitely", "adress": "address", "becuase": "because",
+        "freind": "friend", "tommorow": "tomorrow", "im": "I'm", "dont": "don't",
+        "cant": "can't", "wont": "won't", "helo": "hello", "thnaks": "thanks"
+    ]
+
+    private static let englishDictionary: [String] = [
+        "the", "and", "that", "with", "this", "from", "they", "have", "what", "when",
+        "hello", "thanks", "please", "sorry", "morning", "night", "today", "tomorrow",
+        "friend", "home", "phone", "message", "keyboard", "settings", "world", "good"
+    ]
+
+    private static let englishWordSet: Set<String> = Set(englishDictionary)
+
+    public static func suggest(_ word: String) -> AutoCorrectResult {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return AutoCorrectResult(replacement: nil, suggestions: []) }
+        if CountryRepository.isArabicText(trimmed) {
+            return suggestArabic(trimmed)
+        }
+        return suggestEnglish(trimmed)
+    }
+
+    public static func autoCorrectWord(_ word: String) -> String? {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return nil }
+        return suggest(trimmed).replacement
+    }
+
+    public static func autoCorrectSentence(_ sentence: String) -> String {
+        let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return sentence }
+        return trimmed.split(whereSeparator: { $0.isWhitespace }).map { token in
+            let s = String(token)
+            return autoCorrectWord(s) ?? s
+        }.joined(separator: " ")
+    }
+
+    private static func suggestArabic(_ word: String) -> AutoCorrectResult {
+        if let direct = arabicDirectFixes[word], direct != word {
+            let extra = arabicDictionary.filter { $0.hasPrefix(word) && $0 != direct }.prefix(3)
+            return AutoCorrectResult(replacement: direct, suggestions: [direct] + extra)
+        }
+        if arabicWordSet.contains(word) {
+            let completions = arabicDictionary.filter { $0.hasPrefix(word) && $0 != word }.prefix(3)
+            return AutoCorrectResult(replacement: nil, suggestions: [word] + completions)
+        }
+        let norm = CountryRepository.normalizeArabic(word)
+        if let normExact = arabicDictionary.first(where: { CountryRepository.normalizeArabic($0) == norm }), normExact != word {
+            return AutoCorrectResult(replacement: normExact, suggestions: [normExact])
+        }
+        let prefixes = Array(arabicDictionary.filter { CountryRepository.normalizeArabic($0).hasPrefix(norm) }.prefix(3))
+        var fuzzy: String? = nil
+        if word.count >= 3 {
+            let maxDist = norm.count >= 5 ? 2 : 1
+            fuzzy = arabicDictionary
+                .map { ($0, editDistance(norm, CountryRepository.normalizeArabic($0))) }
+                .filter { $0.1 >= 1 && $0.1 <= maxDist && abs($0.0.count - word.count) <= 1 }
+                .sorted { $0.1 < $1.1 }
+                .first?.0
+        }
+        let rep = prefixes.isEmpty ? fuzzy : nil
+        var all: [String] = []
+        if let r = rep { all.append(r) }
+        for p in prefixes where !all.contains(p) { all.append(p) }
+        return AutoCorrectResult(replacement: rep, suggestions: Array(all.prefix(3)))
+    }
+
+    private static func suggestEnglish(_ word: String) -> AutoCorrectResult {
+        let lower = word.lowercased()
+        if let direct = englishDirectFixes[lower] {
+            let cased = matchCasing(original: word, target: direct)
+            return AutoCorrectResult(replacement: cased, suggestions: [cased])
+        }
+        if englishWordSet.contains(lower) {
+            let completions = englishDictionary.filter { $0.hasPrefix(lower) && $0 != lower }.prefix(3)
+            return AutoCorrectResult(replacement: nil, suggestions: [word] + completions)
+        }
+        let prefixes = Array(englishDictionary.filter { $0.hasPrefix(lower) }.prefix(3))
+        var fuzzy: String? = nil
+        if lower.count >= 3 {
+            let maxDist = lower.count >= 5 ? 2 : 1
+            fuzzy = englishDictionary
+                .map { ($0, editDistance(lower, $0)) }
+                .filter { $0.1 >= 1 && $0.1 <= maxDist && abs($0.0.count - lower.count) <= 1 }
+                .sorted { $0.1 < $1.1 }
+                .first.map { matchCasing(original: word, target: $0.0) }
+        }
+        let rep = prefixes.isEmpty ? fuzzy : nil
+        var all: [String] = []
+        if let r = rep { all.append(r) }
+        for p in prefixes where !all.contains(p) { all.append(p) }
+        return AutoCorrectResult(replacement: rep, suggestions: Array(all.prefix(3)))
+    }
+
+    private static func matchCasing(original: String, target: String) -> String {
+        guard let first = original.first, !target.contains("'") && target != "I" else { return target }
+        if first.isUppercase {
+            return target.prefix(1).uppercased() + target.dropFirst()
+        }
+        return target
+    }
+
+    public static func editDistance(_ a: String, _ b: String) -> Int {
+        let aChars = Array(a)
+        let bChars = Array(b)
+        let m = aChars.count
+        let n = bChars.count
+        if m == 0 { return n }
+        if n == 0 { return m }
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in 0...m { dp[i][0] = i }
+        for j in 0...n { dp[0][j] = j }
+        for i in 1...m {
+            for j in 1...n {
+                let cost = aChars[i - 1] == bChars[j - 1] ? 0 : 1
+                var best = min(dp[i - 1][j] + 1, min(dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost))
+                if i > 1 && j > 1 && aChars[i - 1] == bChars[j - 2] && aChars[i - 2] == bChars[j - 1] {
+                    best = min(best, dp[i - 2][j - 2] + cost)
+                }
+                dp[i][j] = best
+            }
+        }
+        return dp[m][n]
+    }
+}

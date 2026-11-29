@@ -1,0 +1,2543 @@
+package com.tafkeek.keyboard.ime
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.TextView
+import com.tafkeek.keyboard.MainActivity
+import com.tafkeek.keyboard.core.AutoCorrector
+import com.tafkeek.keyboard.core.CountryMatch
+import com.tafkeek.keyboard.core.CountryRepository
+import com.tafkeek.keyboard.core.GameCategory
+import com.tafkeek.keyboard.core.KeyboardMode
+import com.tafkeek.keyboard.core.KeyboardPrefs
+import com.tafkeek.keyboard.core.KeyboardSize
+import com.tafkeek.keyboard.core.KeyboardTheme
+import com.tafkeek.keyboard.core.MathEvalResult
+import com.tafkeek.keyboard.core.MathEvaluator
+import com.tafkeek.keyboard.core.TextSplitter
+import com.tafkeek.keyboard.core.UnscrambleSolution
+import com.tafkeek.keyboard.core.UnscrambleWordCountFilter
+import com.tafkeek.keyboard.core.UnscramblerEngine
+import com.tafkeek.keyboard.core.WordGameRepository
+import com.tafkeek.keyboard.core.WordSpacingMode
+
+class TafkeekInputMethodService : InputMethodService() {
+
+    private lateinit var prefs: KeyboardPrefs
+    private lateinit var voiceController: VoiceInputController
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private enum class LayoutPage { ARABIC, ENGLISH, NUMBERS, SYMBOLS }
+
+    private data class ThemePalette(
+        val rootBg: String,
+        val topStripBg: String,
+        val keyBg: String,
+        val keyStroke: String?,
+        val fnKeyBg: String,
+        val fnTextColor: String,
+        val hintColor: String,
+        val enterBg: String,
+        val enterText: String,
+        val enterStroke: String?,
+        val keyCornerDp: Int,
+        val pillCornerDp: Int
+    )
+
+    private var currentPage: LayoutPage = LayoutPage.ARABIC
+    private var isShiftOn: Boolean = false
+    private var isSettingsPanelOpen: Boolean = false
+    private var isSentenceBufferOpen: Boolean = false
+    private var isGameCommandOpen: Boolean = false
+
+    private val sentenceBuffer = StringBuilder()
+    private val gameCommandBuffer = StringBuilder()
+    private val capitalComposingBuffer = StringBuilder()
+    private val normalComposingBuffer = StringBuilder()
+    private val gameLetterBuffer = StringBuilder()
+    private val unscrambleBuffer = StringBuilder()
+    private var clipboardAutoSolutions: List<UnscrambleSolution> = emptyList()
+    private var lastAutoSolvedClipboardText: String? = null
+    private var clipboardManager: ClipboardManager? = null
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            refreshUnscrambleFromClipboard(force = true)
+        }
+    }
+
+    private var lastCapitalUndo: Pair<String, String>? = null
+    private var lastAutoCorrectUndo: Pair<String, String>? = null
+    private var lastCalcUndo: Pair<String, String>? = null
+    private var statusMessage: String = ""
+
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var settingsToggleBtn: TextView
+    private lateinit var quickLangTopBtn: TextView
+    private lateinit var voiceBtn: TextView
+    private lateinit var contextScrollView: HorizontalScrollView
+    private lateinit var contextBarContent: LinearLayout
+    private lateinit var keysContainer: LinearLayout
+    private lateinit var settingsPanelContainer: LinearLayout
+
+    private var deleteRepeatRunnable: Runnable? = null
+
+    private fun palette(): ThemePalette {
+        return if (prefs.theme == KeyboardTheme.NEON_CYAN) {
+            ThemePalette(
+                rootBg = "#050608",
+                topStripBg = "#0D1014",
+                keyBg = "#16181C",
+                keyStroke = "#2C3038",
+                fnKeyBg = "#121418",
+                fnTextColor = "#22D3EE",
+                hintColor = "#22D3EE",
+                enterBg = "#16181C",
+                enterText = "#22D3EE",
+                enterStroke = "#2C3038",
+                keyCornerDp = 5,
+                pillCornerDp = 24
+            )
+        } else {
+            ThemePalette(
+                rootBg = "#1B1C1E",
+                topStripBg = "#242629",
+                keyBg = "#2E3033",
+                keyStroke = null,
+                fnKeyBg = "#2A2C30",
+                fnTextColor = "#FFFFFF",
+                hintColor = "#9AA0A6",
+                enterBg = "#A8C7FA",
+                enterText = "#062E6F",
+                enterStroke = null,
+                keyCornerDp = 7,
+                pillCornerDp = 24
+            )
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = KeyboardPrefs(this)
+        currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
+        clipboardManager = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also {
+            it.addPrimaryClipChangedListener(clipboardListener)
+        }
+        Thread { UnscramblerEngine.warmUp() }.start()
+        voiceController = VoiceInputController(
+            context = this,
+            onStateChanged = { _, status ->
+                statusMessage = status
+                updateTopBarAndSuggestions()
+            },
+            onPartialResult = { partial ->
+                statusMessage = "🎙️ $partial"
+                updateTopBarAndSuggestions()
+            },
+            onFinalResult = { spoken ->
+                handleVoiceFinalResult(spoken)
+            },
+            onError = { err ->
+                statusMessage = err
+                updateTopBarAndSuggestions()
+            },
+            onPermissionMissing = {
+                statusMessage = "اضغط هنا لتفعيل إذن الميكروفون"
+                updateTopBarAndSuggestions()
+                openAppForMicPermission()
+            }
+        )
+    }
+
+    override fun onCreateInputView(): View {
+        rootContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(4), dp(6), dp(4), dp(8))
+        }
+
+        // Top Bar: [⚙️ المود] [En/ع] [Scrollable suggestions / calculator / game] [🎤]
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+        }
+
+        settingsToggleBtn = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            setOnClickListener {
+                vibrateKey()
+                isSettingsPanelOpen = !isSettingsPanelOpen
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            }
+        }
+
+        quickLangTopBtn = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener {
+                vibrateKey()
+                toggleKeyboardLanguage()
+            }
+        }
+
+        contextScrollView = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+        }
+        contextBarContent = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        contextScrollView.addView(
+            contextBarContent,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+        )
+
+        voiceBtn = TextView(this).apply {
+            text = "🎤"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setOnClickListener {
+                vibrateKey()
+                val lang = if (currentPage == LayoutPage.ENGLISH) "en-US" else prefs.voiceLanguage
+                voiceController.toggleListening(lang)
+            }
+        }
+
+        topBar.addView(
+            settingsToggleBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
+                setMargins(dp(2), 0, dp(3), 0)
+            }
+        )
+        topBar.addView(
+            quickLangTopBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
+                setMargins(0, 0, dp(4), 0)
+            }
+        )
+        topBar.addView(
+            contextScrollView,
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                setMargins(0, 0, dp(4), 0)
+            }
+        )
+        topBar.addView(
+            voiceBtn,
+            LinearLayout.LayoutParams(dp(40), dp(38)).apply {
+                setMargins(0, 0, dp(2), 0)
+            }
+        )
+
+        keysContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        settingsPanelContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            visibility = View.GONE
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+
+        rootContainer.addView(
+            topBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        rootContainer.addView(
+            keysContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        rootContainer.addView(
+            settingsPanelContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+
+        applyThemeChrome()
+        rebuildKeys()
+        rebuildSettingsPanel()
+        renderBodyVisibility()
+        updateTopBarAndSuggestions()
+        return rootContainer
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        capitalComposingBuffer.clear()
+        normalComposingBuffer.clear()
+        gameLetterBuffer.clear()
+        lastCapitalUndo = null
+        lastAutoCorrectUndo = null
+        lastCalcUndo = null
+        statusMessage = ""
+        isSettingsPanelOpen = false
+        currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            refreshUnscrambleFromClipboard(force = false)
+        }
+        if (::keysContainer.isInitialized) {
+            applyThemeChrome()
+            rebuildKeys()
+            rebuildSettingsPanel()
+            renderBodyVisibility()
+            updateTopBarAndSuggestions()
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        voiceController.cancel()
+        stopDeleteRepeat()
+        commitPendingBuffersRaw()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        runCatching { clipboardManager?.removePrimaryClipChangedListener(clipboardListener) }
+        stopDeleteRepeat()
+        voiceController.destroy()
+    }
+
+    private fun applyThemeChrome() {
+        val p = palette()
+        rootContainer.setBackgroundColor(Color.parseColor(p.rootBg))
+        contextScrollView.background = keyDrawable(p.topStripBg, cornerDp = 18, strokeHex = p.keyStroke)
+    }
+
+    private fun toggleKeyboardLanguage() {
+        commitPendingBuffersRaw()
+        if (currentPage == LayoutPage.ENGLISH) {
+            prefs.keyboardLanguage = "AR"
+            currentPage = LayoutPage.ARABIC
+        } else {
+            prefs.keyboardLanguage = "EN"
+            currentPage = LayoutPage.ENGLISH
+        }
+        rebuildKeys()
+        updateTopBarAndSuggestions()
+    }
+
+    private fun renderBodyVisibility() {
+        if (isSettingsPanelOpen) {
+            rebuildSettingsPanel()
+            keysContainer.visibility = View.GONE
+            settingsPanelContainer.visibility = View.VISIBLE
+        } else {
+            settingsPanelContainer.visibility = View.GONE
+            keysContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun switchMode(newMode: KeyboardMode) {
+        vibrateKey()
+        commitPendingBuffersRaw()
+        isSentenceBufferOpen = false
+        isGameCommandOpen = false
+        sentenceBuffer.clear()
+        gameCommandBuffer.clear()
+        lastCapitalUndo = null
+        lastAutoCorrectUndo = null
+        lastCalcUndo = null
+        statusMessage = ""
+        prefs.mode = newMode
+        if (newMode == KeyboardMode.CALCULATOR) {
+            currentPage = LayoutPage.NUMBERS
+            isSettingsPanelOpen = false
+            rebuildKeys()
+            renderBodyVisibility()
+        } else {
+            if (newMode == KeyboardMode.UNSCRAMBLE) {
+                refreshUnscrambleFromClipboard(force = false)
+            }
+            rebuildSettingsPanel()
+        }
+        updateTopBarAndSuggestions()
+    }
+
+    private fun rebuildSettingsPanel() {
+        settingsPanelContainer.removeAllViews()
+
+        settingsPanelContainer.addView(TextView(this).apply {
+            text = "⚙️ إعدادات الكيبورد والشكل والمود"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+        })
+
+        // 1. Mode Selection (2 compact rows)
+        settingsPanelContainer.addView(panelLabel("اختيار المود:"))
+        val modeRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow1.addView(
+            panelChoiceButton("🔤 تفكيك", prefs.mode == KeyboardMode.SPLIT, "#0D9488") {
+                switchMode(KeyboardMode.SPLIT)
+            },
+            equalWeightParams()
+        )
+        modeRow1.addView(
+            panelChoiceButton("🌍 عواصم", prefs.mode == KeyboardMode.CAPITALS, "#D97706") {
+                switchMode(KeyboardMode.CAPITALS)
+            },
+            equalWeightParams()
+        )
+        modeRow1.addView(
+            panelChoiceButton("⌨️ عادي", prefs.mode == KeyboardMode.NORMAL, "#2563EB") {
+                switchMode(KeyboardMode.NORMAL)
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(modeRow1, panelRowParams())
+
+        val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow2.addView(
+            panelChoiceButton("🎯 أوتوبيس", prefs.mode == KeyboardMode.WORD_GAME, "#7C3AED") {
+                switchMode(KeyboardMode.WORD_GAME)
+            },
+            equalWeightParams()
+        )
+        modeRow2.addView(
+            panelChoiceButton("🧩 مبعثرة", prefs.mode == KeyboardMode.UNSCRAMBLE, "#059669") {
+                switchMode(KeyboardMode.UNSCRAMBLE)
+            },
+            equalWeightParams()
+        )
+        modeRow2.addView(
+            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
+                switchMode(KeyboardMode.CALCULATOR)
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(modeRow2, panelRowParams())
+
+        // 2. Keyboard Visual Theme, Size, Touch Sensitivity & Auto-Correct
+        settingsPanelContainer.addView(panelLabel("شكل الكيبورد وحجمه:"))
+        val themeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        themeRow.addView(
+            panelChoiceButton(
+                "🎨 Gboard داكن",
+                prefs.theme == KeyboardTheme.GBOARD_DARK,
+                "#334155"
+            ) {
+                vibrateKey()
+                prefs.theme = KeyboardTheme.GBOARD_DARK
+                applyThemeChrome()
+                rebuildKeys()
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        themeRow.addView(
+            panelChoiceButton(
+                "🩵 نيون أسود سيان",
+                prefs.theme == KeyboardTheme.NEON_CYAN,
+                "#0891B2"
+            ) {
+                vibrateKey()
+                prefs.theme = KeyboardTheme.NEON_CYAN
+                applyThemeChrome()
+                rebuildKeys()
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(themeRow, panelRowParams())
+
+        val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (sz in KeyboardSize.values()) {
+            sizeRow.addView(
+                panelChoiceButton(
+                    "📏 ${sz.labelAr}",
+                    prefs.keyboardSize == sz,
+                    "#0F766E"
+                ) {
+                    vibrateKey()
+                    prefs.keyboardSize = sz
+                    rebuildKeys()
+                    rebuildSettingsPanel()
+                },
+                equalWeightParams()
+            )
+        }
+        settingsPanelContainer.addView(sizeRow, panelRowParams())
+
+        settingsPanelContainer.addView(panelLabel("حساسية اللمس ومدة الضغط والتصحيح:"))
+        val touchSpeedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        touchSpeedRow.addView(
+            panelChoiceButton(
+                "⚡ لمس فوري (أسرع)",
+                prefs.fastTouchOnDown,
+                "#0284C7"
+            ) {
+                vibrateKey()
+                prefs.fastTouchOnDown = true
+                rebuildKeys()
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        touchSpeedRow.addView(
+            panelChoiceButton(
+                "👆 لمس قياسي",
+                !prefs.fastTouchOnDown,
+                "#334155"
+            ) {
+                vibrateKey()
+                prefs.fastTouchOnDown = false
+                rebuildKeys()
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(touchSpeedRow, panelRowParams())
+
+        val delayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val delayOptions = listOf(
+            150 to "150ms",
+            220 to "220ms",
+            320 to "320ms",
+            450 to "450ms"
+        )
+        for ((ms, lbl) in delayOptions) {
+            delayRow.addView(
+                panelChoiceButton(
+                    lbl,
+                    prefs.longPressDelayMs == ms,
+                    "#0284C7"
+                ) {
+                    vibrateKey()
+                    prefs.longPressDelayMs = ms
+                    rebuildSettingsPanel()
+                },
+                equalWeightParams()
+            )
+        }
+        settingsPanelContainer.addView(delayRow, panelRowParams())
+
+        val acRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        acRow.addView(
+            panelChoiceButton(
+                "✅ تصحيح بالمسطرة: مفعّل",
+                prefs.autoCorrectEnabled,
+                "#15803D"
+            ) {
+                vibrateKey()
+                prefs.autoCorrectEnabled = true
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        acRow.addView(
+            panelChoiceButton(
+                "❌ تصحيح بالمسطرة: متوقف",
+                !prefs.autoCorrectEnabled,
+                "#475569"
+            ) {
+                vibrateKey()
+                prefs.autoCorrectEnabled = false
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(acRow, panelRowParams())
+
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            settingsPanelContainer.addView(panelLabel("عدد الكلمات المطلوبة في المبعثر:"))
+            val wcRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (f in UnscrambleWordCountFilter.values()) {
+                wcRow.addView(
+                    panelChoiceButton(
+                        f.labelAr,
+                        prefs.unscrambleWordCountFilter == f,
+                        "#059669"
+                    ) {
+                        vibrateKey()
+                        prefs.unscrambleWordCountFilter = f
+                        refreshUnscrambleFromClipboard(force = true)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(wcRow, panelRowParams())
+        }
+
+        // 3. Word Game Category Counters (0/1/2) & Per-Category Split Toggle (عادي/مفكك)
+        if (prefs.mode == KeyboardMode.WORD_GAME) {
+            settingsPanelContainer.addView(panelLabel("أوتوبيس (اضغط الرقم 0/1/2 واضغط عادي/مفكك لكل فئة):"))
+            val catPairs = listOf(
+                GameCategory.BOY to GameCategory.GIRL,
+                GameCategory.ANIMAL to GameCategory.PLANT,
+                GameCategory.OBJECT to GameCategory.COUNTRY
+            )
+            for ((leftCat, rightCat) in catPairs) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (cat in listOf(leftCat, rightCat)) {
+                    val count = prefs.getGameCategoryCount(cat)
+                    val isSplit = prefs.getGameCategorySplit(cat)
+                    val countBtn = panelChoiceButton("${cat.labelAr}: $count", count > 0, "#6D28D9") {
+                        vibrateKey()
+                        val next = (count + 1) % 3
+                        prefs.setGameCategoryCount(cat, next)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    }
+                    val splitBtn = panelChoiceButton(
+                        if (isSplit) "مفكك" else "عادي",
+                        isSplit,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.setGameCategorySplit(cat, !isSplit)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    }
+                    row.addView(countBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+                        setMargins(dp(2), 0, dp(1), 0)
+                    })
+                    row.addView(splitBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply {
+                        setMargins(dp(1), 0, dp(3), 0)
+                    })
+                }
+                settingsPanelContainer.addView(row, panelRowParams())
+            }
+            val sepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val sepLabel = when (prefs.gameSeparator) {
+                "  " -> "الفاصل: مسافتين"
+                "\n" -> "الفاصل: سطر جديد"
+                else -> "الفاصل: مسافة"
+            }
+            sepRow.addView(
+                panelChoiceButton(sepLabel, true, "#334155") {
+                    vibrateKey()
+                    prefs.gameSeparator = when (prefs.gameSeparator) {
+                        " " -> "  "
+                        "  " -> "\n"
+                        else -> " "
+                    }
+                    rebuildSettingsPanel()
+                    updateTopBarAndSuggestions()
+                },
+                equalWeightParams()
+            )
+            settingsPanelContainer.addView(sepRow, panelRowParams())
+        } else {
+            val extraRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            extraRow.addView(
+                panelChoiceButton(
+                    if (prefs.autoReplaceCapital) "⚡ عواصم 3 حروف: تلقائي" else "👆 عواصم: بالضغط",
+                    prefs.autoReplaceCapital,
+                    "#B45309"
+                ) {
+                    vibrateKey()
+                    prefs.autoReplaceCapital = !prefs.autoReplaceCapital
+                    rebuildSettingsPanel()
+                },
+                equalWeightParams()
+            )
+            extraRow.addView(
+                panelChoiceButton(
+                    if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) "مسافة التفكيك: 1" else "مسافة التفكيك: 2",
+                    true,
+                    "#334155"
+                ) {
+                    vibrateKey()
+                    prefs.wordSpacingMode = if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) {
+                        WordSpacingMode.DOUBLE_SPACE
+                    } else {
+                        WordSpacingMode.SINGLE_SPACE
+                    }
+                    rebuildSettingsPanel()
+                },
+                equalWeightParams()
+            )
+            settingsPanelContainer.addView(extraRow, panelRowParams())
+        }
+
+        // 4. Bottom Action Row
+        val toolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        toolsRow.addView(
+            panelChoiceButton("📝 تفكيك جملة", isSentenceBufferOpen, "#0F766E") {
+                vibrateKey()
+                prefs.mode = KeyboardMode.SPLIT
+                isSentenceBufferOpen = true
+                isGameCommandOpen = false
+                isSettingsPanelOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        toolsRow.addView(
+            panelChoiceButton("📋 فكك الحافظة", false, "#334155") {
+                vibrateKey()
+                pasteAndSplitClipboard()
+                isSettingsPanelOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        toolsRow.addView(
+            panelChoiceButton("🔧 التطبيق", false, "#334155") {
+                vibrateKey()
+                openAppSettings()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(toolsRow, panelRowParams())
+
+        val p = palette()
+        val closeBtn = TextView(this).apply {
+            text = "✓ رجوع للوحة المفاتيح"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(p.enterText))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = keyDrawable(p.enterBg, cornerDp = 18, strokeHex = p.enterStroke)
+            setOnClickListener {
+                vibrateKey()
+                isSettingsPanelOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            }
+        }
+        settingsPanelContainer.addView(
+            closeBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(3), dp(4), dp(3), dp(2))
+            }
+        )
+    }
+
+    private fun handleVoiceFinalResult(spoken: String) {
+        val ic = currentInputConnection ?: return
+        when (prefs.mode) {
+            KeyboardMode.SPLIT -> {
+                val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
+                val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+                if (split.isNotEmpty()) {
+                    if (isSentenceBufferOpen) {
+                        sentenceBuffer.clear()
+                        isSentenceBufferOpen = false
+                    }
+                    val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                    val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+                    ic.commitText(prefix + split, 1)
+                    statusMessage = "✅ تم تفكيك: $processed"
+                }
+            }
+            KeyboardMode.CAPITALS -> {
+                val match = CountryRepository.findByVoiceQuery(spoken)
+                if (match != null) {
+                    capitalComposingBuffer.clear()
+                    ic.finishComposingText()
+                    val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                    val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+                    ic.commitText(prefix + match.displayCapital, 1)
+                    statusMessage = "${match.country.flag} ${match.displayCountry} ← ${match.displayCapital}"
+                } else {
+                    ic.commitText(spoken, 1)
+                    statusMessage = "لم أجد دولة مطابقة لـ: $spoken"
+                }
+            }
+            KeyboardMode.WORD_GAME -> {
+                val sol = WordGameRepository.parseAndSolve(
+                    spoken,
+                    prefs.getAllGameCategoryConfigs(),
+                    prefs.gameSeparator
+                )
+                if (sol != null) {
+                    gameLetterBuffer.clear()
+                    ic.finishComposingText()
+                    ic.commitText(sol.formattedText, 1)
+                    statusMessage = "🎯 ${sol.letter}: ${sol.formattedText}"
+                } else {
+                    statusMessage = "قل مثلاً: ولد مفكك وبنت بحرف م"
+                }
+            }
+            KeyboardMode.UNSCRAMBLE -> {
+                val solutions = UnscramblerEngine.solve(
+                    spoken,
+                    maxResults = 12,
+                    wordCountFilter = prefs.unscrambleWordCountFilter
+                )
+                if (solutions.isNotEmpty()) {
+                    unscrambleBuffer.clear()
+                    ic.finishComposingText()
+                    ic.commitText(solutions.first().text, 1)
+                    statusMessage = "🧩 الحل: ${solutions.first().text}"
+                } else {
+                    unscrambleBuffer.clear()
+                    unscrambleBuffer.append(spoken)
+                    ic.setComposingText(spoken, 1)
+                    statusMessage = "لم أجد حلاً لـ: $spoken"
+                }
+            }
+            KeyboardMode.CALCULATOR,
+            KeyboardMode.NORMAL -> {
+                val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
+                val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+                ic.commitText(prefix + processed, 1)
+                statusMessage = "✅ $processed"
+            }
+        }
+        updateTopBarAndSuggestions()
+    }
+
+    private fun handleCharacterKey(text: String) {
+        vibrateKey()
+        val ic = currentInputConnection ?: return
+
+        if (prefs.mode == KeyboardMode.SPLIT && isSentenceBufferOpen) {
+            sentenceBuffer.append(text)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && isGameCommandOpen) {
+            gameCommandBuffer.append(text)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        // Fast Calculator "=" interception when an arithmetic expression is immediately before cursor
+        if (text == "=" && currentPage == LayoutPage.NUMBERS) {
+            val eval = evaluateBeforeCursor()
+            if (eval != null) {
+                replaceExpressionWithResult(eval)
+                return
+            }
+        }
+
+        when (prefs.mode) {
+            KeyboardMode.SPLIT -> {
+                val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                val formatted = TextSplitter.formatKeyForLiveSplit(beforeChar, text)
+                ic.commitText(formatted, 1)
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
+            KeyboardMode.CAPITALS -> {
+                val isLetter = text.all { it.isLetter() }
+                if (isLetter) {
+                    lastCapitalUndo = null
+                    capitalComposingBuffer.append(text)
+                    val query = capitalComposingBuffer.toString()
+                    val matches = CountryRepository.search(query)
+
+                    if (prefs.autoReplaceCapital && shouldAutoReplace(query, matches)) {
+                        val top = matches.first()
+                        val capital = top.displayCapital
+                        ic.commitText(capital, 1)
+                        lastCapitalUndo = Pair(query, capital)
+                        capitalComposingBuffer.clear()
+                        statusMessage = "${top.country.flag} ${top.displayCountry} ← $capital"
+                    } else {
+                        ic.setComposingText(query, 1)
+                        statusMessage = ""
+                    }
+                    updateTopBarAndSuggestions()
+                } else {
+                    commitPendingBuffersRaw()
+                    ic.commitText(text, 1)
+                    updateTopBarAndSuggestions()
+                }
+            }
+            KeyboardMode.WORD_GAME -> {
+                val isSingleArabicLetter = text.length == 1 && WordGameRepository.normalizeLetter(text[0]) != null
+                if (isSingleArabicLetter && gameLetterBuffer.isEmpty()) {
+                    val sol = WordGameRepository.solve(
+                        text[0],
+                        prefs.getAllGameCategoryConfigs(),
+                        prefs.gameSeparator
+                    )
+                    if (sol != null && prefs.wordGameAutoInsert) {
+                        ic.commitText(sol.formattedText, 1)
+                        statusMessage = "🎯 ${sol.letter}: ${sol.formattedText}"
+                    } else {
+                        gameLetterBuffer.clear()
+                        gameLetterBuffer.append(text)
+                        ic.setComposingText(text, 1)
+                        statusMessage = ""
+                    }
+                } else {
+                    gameLetterBuffer.append(text)
+                    ic.setComposingText(gameLetterBuffer.toString(), 1)
+                    statusMessage = ""
+                }
+                updateTopBarAndSuggestions()
+            }
+            KeyboardMode.UNSCRAMBLE -> {
+                unscrambleBuffer.append(text)
+                ic.setComposingText(unscrambleBuffer.toString(), 1)
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
+            KeyboardMode.CALCULATOR -> {
+                lastCalcUndo = null
+                ic.commitText(text, 1)
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
+            KeyboardMode.NORMAL -> {
+                val isWordChar = text.all { it.isLetter() || it == '\'' }
+                if (isWordChar) {
+                    lastAutoCorrectUndo = null
+                    lastCalcUndo = null
+                    normalComposingBuffer.append(text)
+                    ic.setComposingText(normalComposingBuffer.toString(), 1)
+                    statusMessage = ""
+                    updateTopBarAndSuggestions()
+                } else {
+                    commitNormalBufferWithAutoCorrect(trailingText = text)
+                    updateTopBarAndSuggestions()
+                }
+            }
+        }
+    }
+
+    private fun commitNormalBufferWithAutoCorrect(trailingText: String) {
+        val ic = currentInputConnection ?: return
+
+        if (normalComposingBuffer.isNotEmpty()) {
+            val rawWord = normalComposingBuffer.toString()
+            normalComposingBuffer.clear()
+
+            val corrected = if (prefs.autoCorrectEnabled) {
+                AutoCorrector.autoCorrectWord(rawWord)
+            } else {
+                null
+            }
+
+            if (corrected != null && corrected != rawWord) {
+                ic.commitText(corrected + trailingText, 1)
+                lastAutoCorrectUndo = Pair(rawWord, corrected + trailingText)
+                statusMessage = "✓ $rawWord ← $corrected"
+            } else {
+                ic.commitText(rawWord + trailingText, 1)
+                lastAutoCorrectUndo = null
+            }
+            return
+        }
+
+        // Also check word directly before cursor if composing buffer was empty (e.g. cursor moved)
+        if (prefs.autoCorrectEnabled && trailingText == " ") {
+            val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+            val match = Regex("([\\p{L}']{2,})$").find(before)
+            if (match != null) {
+                val lastWord = match.groupValues[1]
+                val corrected = AutoCorrector.autoCorrectWord(lastWord)
+                if (corrected != null && corrected != lastWord) {
+                    ic.deleteSurroundingText(lastWord.length, 0)
+                    ic.commitText("$corrected ", 1)
+                    lastAutoCorrectUndo = Pair(lastWord, "$corrected ")
+                    statusMessage = "✓ $lastWord ← $corrected"
+                    return
+                }
+            }
+        }
+
+        if (trailingText.isNotEmpty()) {
+            ic.commitText(trailingText, 1)
+        }
+    }
+
+    private fun evaluateBeforeCursor(): MathEvalResult? {
+        val before = currentInputConnection?.getTextBeforeCursor(60, 0)?.toString().orEmpty()
+        return MathEvaluator.evaluateTrailingExpression(before)
+    }
+
+    private fun replaceExpressionWithResult(eval: MathEvalResult) {
+        val ic = currentInputConnection ?: return
+        ic.deleteSurroundingText(eval.expression.length, 0)
+        ic.commitText(eval.formattedResult, 1)
+        lastCalcUndo = Pair(eval.expression, eval.formattedResult)
+        statusMessage = "🧮 ${eval.expression} = ${eval.formattedResult}"
+        updateTopBarAndSuggestions()
+    }
+
+    private fun shouldAutoReplace(query: String, matches: List<CountryMatch>): Boolean {
+        if (query.length < 3 || matches.isEmpty()) return false
+        if (matches.size == 1) return true
+        return matches.count { it.score >= 1000 } == 1
+    }
+
+    private fun handleSpaceKey() {
+        vibrateKey()
+        val ic = currentInputConnection ?: return
+
+        if (prefs.mode == KeyboardMode.SPLIT && isSentenceBufferOpen) {
+            if (prefs.autoCorrectEnabled) {
+                val buf = sentenceBuffer.toString()
+                val lastSpace = buf.lastIndexOf(' ')
+                val lastWord = if (lastSpace >= 0) buf.substring(lastSpace + 1) else buf
+                val corrected = AutoCorrector.autoCorrectWord(lastWord)
+                if (corrected != null && corrected != lastWord) {
+                    sentenceBuffer.delete(lastSpace + 1, sentenceBuffer.length)
+                    sentenceBuffer.append(corrected)
+                }
+            }
+            sentenceBuffer.append(" ")
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && isGameCommandOpen) {
+            gameCommandBuffer.append(" ")
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        when (prefs.mode) {
+            KeyboardMode.SPLIT -> {
+                val spaceStr = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
+                val before = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                if (before != null && before.isWhitespace()) {
+                    if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) {
+                        ic.commitText(" ", 1)
+                    }
+                } else {
+                    ic.commitText(spaceStr, 1)
+                }
+            }
+            KeyboardMode.CAPITALS -> {
+                if (capitalComposingBuffer.isNotEmpty()) {
+                    val query = capitalComposingBuffer.toString()
+                    val matches = CountryRepository.search(query)
+                    if (matches.isNotEmpty() && query.length >= 2) {
+                        val top = matches.first()
+                        ic.commitText(top.displayCapital + " ", 1)
+                        lastCapitalUndo = Pair(query, top.displayCapital)
+                        statusMessage = "${top.country.flag} ${top.displayCountry} ← ${top.displayCapital}"
+                        capitalComposingBuffer.clear()
+                    } else {
+                        commitPendingBuffersRaw()
+                        ic.commitText(" ", 1)
+                    }
+                    updateTopBarAndSuggestions()
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
+            KeyboardMode.WORD_GAME -> {
+                if (gameLetterBuffer.isNotEmpty()) {
+                    val sol = WordGameRepository.parseAndSolve(
+                        gameLetterBuffer.toString(),
+                        prefs.getAllGameCategoryConfigs(),
+                        prefs.gameSeparator
+                    )
+                    if (sol != null) {
+                        ic.commitText(sol.formattedText, 1)
+                        gameLetterBuffer.clear()
+                        statusMessage = "🎯 حرف ${sol.letter}"
+                    } else {
+                        commitPendingBuffersRaw()
+                        ic.commitText(" ", 1)
+                    }
+                    updateTopBarAndSuggestions()
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
+            KeyboardMode.UNSCRAMBLE -> {
+                if (unscrambleBuffer.isNotEmpty()) {
+                    unscrambleBuffer.append(" ")
+                    ic.setComposingText(unscrambleBuffer.toString(), 1)
+                    updateTopBarAndSuggestions()
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
+            KeyboardMode.CALCULATOR -> {
+                val eval = evaluateBeforeCursor()
+                if (eval != null) {
+                    replaceExpressionWithResult(eval)
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
+            KeyboardMode.NORMAL -> {
+                commitNormalBufferWithAutoCorrect(trailingText = " ")
+                updateTopBarAndSuggestions()
+            }
+        }
+    }
+
+    private fun handleBackspace() {
+        vibrateKey()
+        val ic = currentInputConnection ?: return
+
+        if (prefs.mode == KeyboardMode.SPLIT && isSentenceBufferOpen) {
+            if (sentenceBuffer.isNotEmpty()) {
+                sentenceBuffer.deleteCharAt(sentenceBuffer.length - 1)
+                updateTopBarAndSuggestions()
+            }
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && isGameCommandOpen) {
+            if (gameCommandBuffer.isNotEmpty()) {
+                gameCommandBuffer.deleteCharAt(gameCommandBuffer.length - 1)
+                updateTopBarAndSuggestions()
+            }
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.CAPITALS && capitalComposingBuffer.isNotEmpty()) {
+            capitalComposingBuffer.deleteCharAt(capitalComposingBuffer.length - 1)
+            if (capitalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(capitalComposingBuffer.toString(), 1)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && gameLetterBuffer.isNotEmpty()) {
+            gameLetterBuffer.deleteCharAt(gameLetterBuffer.length - 1)
+            if (gameLetterBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(gameLetterBuffer.toString(), 1)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE && unscrambleBuffer.isNotEmpty()) {
+            unscrambleBuffer.deleteCharAt(unscrambleBuffer.length - 1)
+            if (unscrambleBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(unscrambleBuffer.toString(), 1)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.NORMAL && normalComposingBuffer.isNotEmpty()) {
+            normalComposingBuffer.deleteCharAt(normalComposingBuffer.length - 1)
+            if (normalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(normalComposingBuffer.toString(), 1)
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        val selected = ic.getSelectedText(0)
+        if (!TextUtils.isEmpty(selected)) {
+            ic.commitText("", 1)
+        } else {
+            ic.deleteSurroundingText(1, 0)
+        }
+        updateTopBarAndSuggestions()
+    }
+
+    private fun handleEnterKey() {
+        vibrateKey()
+        val ic = currentInputConnection ?: return
+
+        if (prefs.mode == KeyboardMode.SPLIT && isSentenceBufferOpen) {
+            commitSentenceBufferSplit()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && isGameCommandOpen) {
+            commitGameCommandBuffer()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.WORD_GAME && gameLetterBuffer.isNotEmpty()) {
+            val sol = WordGameRepository.parseAndSolve(
+                gameLetterBuffer.toString(),
+                prefs.getAllGameCategoryConfigs(),
+                prefs.gameSeparator
+            )
+            if (sol != null) {
+                ic.commitText(sol.formattedText, 1)
+                gameLetterBuffer.clear()
+                statusMessage = "🎯 حرف ${sol.letter}"
+                updateTopBarAndSuggestions()
+                return
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE && unscrambleBuffer.isNotEmpty()) {
+            val top = UnscramblerEngine.solve(
+                unscrambleBuffer.toString(),
+                maxResults = 12,
+                wordCountFilter = prefs.unscrambleWordCountFilter
+            ).firstOrNull()
+            if (top != null) {
+                ic.commitText(top.text, 1)
+                unscrambleBuffer.clear()
+                statusMessage = "🧩 الحل: ${top.text}"
+                updateTopBarAndSuggestions()
+                return
+            } else {
+                commitPendingBuffersRaw()
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.CALCULATOR || currentPage == LayoutPage.NUMBERS) {
+            val eval = evaluateBeforeCursor()
+            if (eval != null && prefs.mode == KeyboardMode.CALCULATOR) {
+                replaceExpressionWithResult(eval)
+                return
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.CAPITALS && capitalComposingBuffer.isNotEmpty()) {
+            val matches = CountryRepository.search(capitalComposingBuffer.toString())
+            if (matches.isNotEmpty()) {
+                val top = matches.first()
+                ic.commitText(top.displayCapital, 1)
+                capitalComposingBuffer.clear()
+                statusMessage = "${top.country.flag} ${top.displayCountry} ← ${top.displayCapital}"
+                updateTopBarAndSuggestions()
+                return
+            } else {
+                commitPendingBuffersRaw()
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.NORMAL && normalComposingBuffer.isNotEmpty()) {
+            commitNormalBufferWithAutoCorrect(trailingText = "")
+            updateTopBarAndSuggestions()
+        }
+
+        val info = currentInputEditorInfo
+        val actionId = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+            actionId == EditorInfo.IME_ACTION_SEND ||
+            actionId == EditorInfo.IME_ACTION_GO ||
+            actionId == EditorInfo.IME_ACTION_DONE
+        ) {
+            ic.performEditorAction(actionId)
+        } else {
+            ic.commitText("\n", 1)
+        }
+    }
+
+    private fun commitSentenceBufferSplit() {
+        val ic = currentInputConnection ?: return
+        val raw = sentenceBuffer.toString().trim()
+        if (raw.isNotEmpty()) {
+            val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(raw) else raw
+            val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+            val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+            val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+            ic.commitText(prefix + split, 1)
+            statusMessage = "✅ تم تفكيك الجملة"
+        }
+        sentenceBuffer.clear()
+        isSentenceBufferOpen = false
+        updateTopBarAndSuggestions()
+    }
+
+    private fun commitGameCommandBuffer() {
+        val ic = currentInputConnection ?: return
+        val raw = gameCommandBuffer.toString().trim()
+        if (raw.isNotEmpty()) {
+            val sol = WordGameRepository.parseAndSolve(
+                raw,
+                prefs.getAllGameCategoryConfigs(),
+                prefs.gameSeparator
+            )
+            if (sol != null) {
+                ic.commitText(sol.formattedText, 1)
+                statusMessage = "🎯 حرف ${sol.letter}"
+                gameCommandBuffer.clear()
+                isGameCommandOpen = false
+            } else {
+                statusMessage = "مثال: ولد مفكك وبنت و 2 جماد م"
+            }
+        } else {
+            isGameCommandOpen = false
+        }
+        updateTopBarAndSuggestions()
+    }
+
+    private fun commitPendingBuffersRaw() {
+        val ic = currentInputConnection ?: return
+        if (capitalComposingBuffer.isNotEmpty()) {
+            ic.commitText(capitalComposingBuffer.toString(), 1)
+            capitalComposingBuffer.clear()
+        }
+        if (normalComposingBuffer.isNotEmpty()) {
+            ic.commitText(normalComposingBuffer.toString(), 1)
+            normalComposingBuffer.clear()
+        }
+        if (gameLetterBuffer.isNotEmpty()) {
+            ic.commitText(gameLetterBuffer.toString(), 1)
+            gameLetterBuffer.clear()
+        }
+        if (unscrambleBuffer.isNotEmpty()) {
+            ic.commitText(unscrambleBuffer.toString(), 1)
+            unscrambleBuffer.clear()
+        }
+    }
+
+    private fun refreshUnscrambleFromClipboard(force: Boolean) {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) return
+        if (!force && clipText == lastAutoSolvedClipboardText) return
+
+        val solutions = UnscramblerEngine.solve(
+            clipText,
+            maxResults = 12,
+            wordCountFilter = prefs.unscrambleWordCountFilter
+        )
+        lastAutoSolvedClipboardText = clipText
+        clipboardAutoSolutions = solutions
+        if (solutions.isNotEmpty()) {
+            statusMessage = ""
+        }
+        if (::contextBarContent.isInitialized) {
+            updateTopBarAndSuggestions()
+        }
+    }
+
+    private fun solveUnscrambleClipboard() {
+        val ic = currentInputConnection ?: return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) {
+            statusMessage = "الحافظة فارغة"
+            updateTopBarAndSuggestions()
+            return
+        }
+        val solutions = UnscramblerEngine.solve(
+            clipText,
+            maxResults = 12,
+            wordCountFilter = prefs.unscrambleWordCountFilter
+        )
+        lastAutoSolvedClipboardText = clipText
+        clipboardAutoSolutions = solutions
+        if (solutions.isNotEmpty()) {
+            unscrambleBuffer.clear()
+            ic.commitText(solutions.first().text, 1)
+            statusMessage = "🧩 ${solutions.first().text}"
+        } else {
+            unscrambleBuffer.clear()
+            unscrambleBuffer.append(clipText)
+            ic.setComposingText(clipText, 1)
+            statusMessage = "لم أجد حلاً في الحافظة"
+        }
+        updateTopBarAndSuggestions()
+    }
+
+    private fun pasteAndSplitClipboard() {
+        val ic = currentInputConnection ?: return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) {
+            statusMessage = "الحافظة فارغة"
+            updateTopBarAndSuggestions()
+            return
+        }
+        val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clipText) else clipText
+        val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+        val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+        val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+        ic.commitText(prefix + split, 1)
+        statusMessage = "✅ تم لصق وتفكيك النص"
+        updateTopBarAndSuggestions()
+    }
+
+    private fun updateTopBarAndSuggestions() {
+        val p = palette()
+        val mode = prefs.mode
+        val modeShort = when (mode) {
+            KeyboardMode.SPLIT -> "⚙️ تفكيك"
+            KeyboardMode.CAPITALS -> "⚙️ عواصم"
+            KeyboardMode.WORD_GAME -> "⚙️ أوتوبيس"
+            KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
+            KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
+            KeyboardMode.NORMAL -> "⚙️ عادي"
+        }
+        val modeColor = when {
+            isSettingsPanelOpen -> "#334155"
+            prefs.theme == KeyboardTheme.NEON_CYAN -> "#16181C"
+            mode == KeyboardMode.SPLIT -> "#0D9488"
+            mode == KeyboardMode.CAPITALS -> "#B45309"
+            mode == KeyboardMode.WORD_GAME -> "#7C3AED"
+            mode == KeyboardMode.UNSCRAMBLE -> "#059669"
+            mode == KeyboardMode.CALCULATOR -> "#0284C7"
+            else -> "#2563EB"
+        }
+        val modeStroke = if (prefs.theme == KeyboardTheme.NEON_CYAN || isSettingsPanelOpen) "#22D3EE" else null
+        settingsToggleBtn.text = modeShort
+        settingsToggleBtn.setTextColor(if (prefs.theme == KeyboardTheme.NEON_CYAN) Color.parseColor("#22D3EE") else Color.WHITE)
+        settingsToggleBtn.background = keyDrawable(modeColor, cornerDp = 18, strokeHex = modeStroke)
+
+        quickLangTopBtn.text = if (currentPage == LayoutPage.ENGLISH) "ع" else "En"
+        quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
+        quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
+
+        if (voiceController.isListening) {
+            voiceBtn.text = "⏹"
+            voiceBtn.background = keyDrawable("#DC2626", cornerDp = 18)
+        } else {
+            voiceBtn.text = "🎤"
+            voiceBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
+        }
+
+        contextBarContent.removeAllViews()
+
+        if (voiceController.isListening) {
+            contextBarContent.addView(createInfoLabel(statusMessage.ifEmpty { "🎙️ جاري الاستماع..." }, "#F87171"))
+            return
+        }
+
+        // Always show live inline math evaluation whenever user is on Number Pad or Calculator mode!
+        val liveMath = if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
+            evaluateBeforeCursor()
+        } else {
+            null
+        }
+        if (liveMath != null) {
+            contextBarContent.addView(createActionChip("🧮 حوّل لـ ${liveMath.formattedResult}", "#0284C7") {
+                vibrateKey()
+                replaceExpressionWithResult(liveMath)
+            })
+            contextBarContent.addView(createActionChip("= ${liveMath.formattedResult}", "#334155") {
+                vibrateKey()
+                currentInputConnection?.commitText(" = ${liveMath.formattedResult}", 1)
+                updateTopBarAndSuggestions()
+            })
+        }
+
+        val calcUndo = lastCalcUndo
+        if (calcUndo != null && liveMath == null) {
+            contextBarContent.addView(createActionChip("↩ ${calcUndo.first}", "#475569") {
+                vibrateKey()
+                val ic = currentInputConnection
+                if (ic != null) {
+                    val before = ic.getTextBeforeCursor(calcUndo.second.length, 0)?.toString()
+                    if (before == calcUndo.second) {
+                        ic.deleteSurroundingText(calcUndo.second.length, 0)
+                        ic.commitText(calcUndo.first, 1)
+                    }
+                }
+                lastCalcUndo = null
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            })
+        }
+
+        when (mode) {
+            KeyboardMode.SPLIT -> {
+                if (isSentenceBufferOpen) {
+                    val preview = sentenceBuffer.toString().ifEmpty { "اكتب جملة عادية..." }
+                    contextBarContent.addView(createActionChip("✅ فكك وأرسل", "#0D9488") {
+                        vibrateKey()
+                        commitSentenceBufferSplit()
+                    })
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        isSentenceBufferOpen = false
+                        sentenceBuffer.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createInfoLabel(preview, "#E2E8F0"))
+                } else if (liveMath == null) {
+                    contextBarContent.addView(createActionChip("📝 جملة", "#0F766E") {
+                        vibrateKey()
+                        isSentenceBufferOpen = true
+                        isSettingsPanelOpen = false
+                        renderBodyVisibility()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("📋 الحافظة", "#334155") {
+                        vibrateKey()
+                        pasteAndSplitClipboard()
+                    })
+                    val msg = statusMessage.ifEmpty { "مود التفكيك: اكتب أو اضغط 🎤" }
+                    contextBarContent.addView(createInfoLabel(msg, "#9AA0A6"))
+                }
+            }
+            KeyboardMode.CAPITALS -> {
+                val query = capitalComposingBuffer.toString()
+                if (query.isNotEmpty()) {
+                    val matches = CountryRepository.search(query).take(8)
+                    if (matches.isEmpty()) {
+                        contextBarContent.addView(createInfoLabel("لا توجد دولة تطابق: $query", "#FBBF24"))
+                    } else {
+                        for (match in matches) {
+                            val label = "${match.country.flag} ${match.displayCountry} ← ${match.displayCapital}"
+                            contextBarContent.addView(createActionChip(label, "#92400E") {
+                                vibrateKey()
+                                currentInputConnection?.commitText(match.displayCapital, 1)
+                                lastCapitalUndo = Pair(query, match.displayCapital)
+                                capitalComposingBuffer.clear()
+                                statusMessage = label
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    }
+                } else {
+                    val undo = lastCapitalUndo
+                    if (undo != null) {
+                        contextBarContent.addView(createActionChip("↩ تراجع (${undo.first})", "#475569") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null) {
+                                val before = ic.getTextBeforeCursor(undo.second.length, 0)?.toString()
+                                if (before == undo.second) {
+                                    ic.deleteSurroundingText(undo.second.length, 0)
+                                    capitalComposingBuffer.clear()
+                                    capitalComposingBuffer.append(undo.first)
+                                    ic.setComposingText(undo.first, 1)
+                                }
+                            }
+                            lastCapitalUndo = null
+                            statusMessage = ""
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+                    if (liveMath == null) {
+                        val msg = statusMessage.ifEmpty { "اكتب أول 3 حروف من أي دولة لإظهار عاصمتها" }
+                        contextBarContent.addView(createInfoLabel(msg, "#FCD34D"))
+                    }
+                }
+            }
+            KeyboardMode.WORD_GAME -> {
+                if (isGameCommandOpen) {
+                    val typed = gameCommandBuffer.toString()
+                    val previewSol = WordGameRepository.parseAndSolve(
+                        typed,
+                        prefs.getAllGameCategoryConfigs(),
+                        prefs.gameSeparator
+                    )
+                    if (previewSol != null) {
+                        contextBarContent.addView(createActionChip("✅ ${previewSol.formattedText}", "#6D28D9") {
+                            vibrateKey()
+                            commitGameCommandBuffer()
+                        })
+                    }
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        isGameCommandOpen = false
+                        gameCommandBuffer.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                    val hint = typed.ifEmpty { "اكتب مثلاً: 2 ولد مفكك وبنت م" }
+                    contextBarContent.addView(createInfoLabel(hint, "#E2E8F0"))
+                } else if (gameLetterBuffer.isNotEmpty()) {
+                    val sol = WordGameRepository.parseAndSolve(
+                        gameLetterBuffer.toString(),
+                        prefs.getAllGameCategoryConfigs(),
+                        prefs.gameSeparator
+                    )
+                    if (sol != null) {
+                        contextBarContent.addView(createActionChip("✅ ${sol.formattedText}", "#6D28D9") {
+                            vibrateKey()
+                            currentInputConnection?.commitText(sol.formattedText, 1)
+                            gameLetterBuffer.clear()
+                            statusMessage = "🎯 حرف ${sol.letter}"
+                            updateTopBarAndSuggestions()
+                        })
+                    } else {
+                        contextBarContent.addView(createInfoLabel("اكتب حرفاً عربياً (مثلاً: م) أو طلباً مثل ولد مفكك وبنت م", "#C4B5FD"))
+                    }
+                } else {
+                    contextBarContent.addView(createActionChip("✍️ طلب حر", "#7C3AED") {
+                        vibrateKey()
+                        isGameCommandOpen = true
+                        isSettingsPanelOpen = false
+                        renderBodyVisibility()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(
+                        createActionChip(
+                            if (prefs.wordGameAutoInsert) "⚡ إدراج تلقائي" else "👆 بالضغط",
+                            if (prefs.wordGameAutoInsert) "#0D9488" else "#334155"
+                        ) {
+                            vibrateKey()
+                            prefs.wordGameAutoInsert = !prefs.wordGameAutoInsert
+                            updateTopBarAndSuggestions()
+                        }
+                    )
+                    val summary = prefs.getAllGameCategoryConfigs()
+                        .filterValues { it.count > 0 }
+                        .entries
+                        .joinToString(" ") {
+                            val tag = if (it.value.split) "✂" else ""
+                            "${it.key.labelAr}:${it.value.count}$tag"
+                        }
+                        .ifEmpty { "اضغط ⚙️ لاختيار الفئات" }
+                    contextBarContent.addView(createInfoLabel("اكتب حرفاً ($summary)", "#C4B5FD"))
+                }
+            }
+            KeyboardMode.UNSCRAMBLE -> {
+                val filter = prefs.unscrambleWordCountFilter
+                val nextFilter = when (filter) {
+                    UnscrambleWordCountFilter.ANY -> UnscrambleWordCountFilter.ONE
+                    UnscrambleWordCountFilter.ONE -> UnscrambleWordCountFilter.TWO
+                    UnscrambleWordCountFilter.TWO -> UnscrambleWordCountFilter.THREE
+                    UnscrambleWordCountFilter.THREE -> UnscrambleWordCountFilter.ANY
+                }
+                contextBarContent.addView(createActionChip("🔢 ${filter.labelAr}", "#047857") {
+                    vibrateKey()
+                    prefs.unscrambleWordCountFilter = nextFilter
+                    refreshUnscrambleFromClipboard(force = true)
+                    updateTopBarAndSuggestions()
+                })
+
+                val query = unscrambleBuffer.toString()
+                if (query.isNotEmpty()) {
+                    val solutions = UnscramblerEngine.solve(
+                        query,
+                        maxResults = 12,
+                        wordCountFilter = filter
+                    )
+                    if (solutions.isEmpty()) {
+                        contextBarContent.addView(createInfoLabel("لا توجد نتيجة (${filter.labelAr})...", "#6EE7B7"))
+                    } else {
+                        for (sol in solutions) {
+                            contextBarContent.addView(createActionChip("✅ ${sol.text}", "#059669") {
+                                vibrateKey()
+                                currentInputConnection?.commitText(sol.text, 1)
+                                unscrambleBuffer.clear()
+                                clipboardAutoSolutions = emptyList()
+                                statusMessage = "🧩 ${sol.text}"
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    }
+                } else if (clipboardAutoSolutions.isNotEmpty()) {
+                    for (sol in clipboardAutoSolutions) {
+                        contextBarContent.addView(createActionChip("📋 ${sol.text}", "#059669") {
+                            vibrateKey()
+                            currentInputConnection?.commitText(sol.text, 1)
+                            clipboardAutoSolutions = emptyList()
+                            statusMessage = "🧩 ${sol.text}"
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        clipboardAutoSolutions = emptyList()
+                        updateTopBarAndSuggestions()
+                    })
+                } else {
+                    contextBarContent.addView(createActionChip("📋 الحافظة", "#059669") {
+                        vibrateKey()
+                        refreshUnscrambleFromClipboard(force = true)
+                        if (clipboardAutoSolutions.isEmpty()) {
+                            solveUnscrambleClipboard()
+                        }
+                    })
+                    val msg = statusMessage.ifEmpty { "انسخ الحروف أو اكتبها هنا" }
+                    contextBarContent.addView(createInfoLabel(msg, "#6EE7B7"))
+                }
+            }
+            KeyboardMode.CALCULATOR -> {
+                if (liveMath == null) {
+                    val msg = statusMessage.ifEmpty { "اكتب العملية مثل 25*4 ثم اضغط = للحل فوراً" }
+                    contextBarContent.addView(createInfoLabel(msg, "#7DD3FC"))
+                }
+            }
+            KeyboardMode.NORMAL -> {
+                val typingWord = normalComposingBuffer.toString()
+                if (typingWord.isNotEmpty()) {
+                    val res = AutoCorrector.suggest(typingWord)
+                    if (res.suggestions.isEmpty()) {
+                        contextBarContent.addView(createInfoLabel(typingWord, "#E2E8F0"))
+                    } else {
+                        for (idx in res.suggestions.indices) {
+                            val sug = res.suggestions[idx]
+                            val isPrimaryFix = idx == 0 && res.replacement == sug && prefs.autoCorrectEnabled
+                            val bg = if (isPrimaryFix) "#15803D" else "#383A3E"
+                            contextBarContent.addView(createActionChip(sug, bg) {
+                                vibrateKey()
+                                currentInputConnection?.commitText("$sug ", 1)
+                                normalComposingBuffer.clear()
+                                lastAutoCorrectUndo = if (sug != typingWord) Pair(typingWord, "$sug ") else null
+                                statusMessage = ""
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    }
+                } else {
+                    val undo = lastAutoCorrectUndo
+                    if (undo != null) {
+                        contextBarContent.addView(createActionChip("↩ ${undo.first}", "#475569") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null) {
+                                val before = ic.getTextBeforeCursor(undo.second.length, 0)?.toString()
+                                if (before == undo.second) {
+                                    ic.deleteSurroundingText(undo.second.length, 0)
+                                    ic.commitText(undo.first + " ", 1)
+                                }
+                            }
+                            lastAutoCorrectUndo = null
+                            statusMessage = ""
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+                    if (liveMath == null) {
+                        val acState = if (prefs.autoCorrectEnabled) "التصحيح بالمسطرة: مفعّل" else "التصحيح التلقائي: متوقف"
+                        val msg = statusMessage.ifEmpty { acState }
+                        contextBarContent.addView(createInfoLabel(msg, "#9AA0A6"))
+                    }
+                }
+            }
+        }
+
+        if (statusMessage == "اضغط هنا لتفعيل إذن الميكروفون") {
+            contextBarContent.addView(createActionChip("🔓 منح الإذن", "#DC2626") {
+                openAppForMicPermission()
+            })
+        }
+    }
+
+    private fun openAppForMicPermission() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
+        }
+        startActivity(intent)
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+    }
+
+    private fun rebuildKeys() {
+        keysContainer.removeAllViews()
+        when (currentPage) {
+            LayoutPage.ARABIC -> buildArabicKeyboard()
+            LayoutPage.ENGLISH -> buildEnglishKeyboard()
+            LayoutPage.NUMBERS -> buildNumberPadKeyboard()
+            LayoutPage.SYMBOLS -> buildSymbolsKeyboard()
+        }
+    }
+
+    private fun buildArabicKeyboard() {
+        val isNeon = prefs.theme == KeyboardTheme.NEON_CYAN
+        val rowH = prefs.keyboardSize.rowHeightDp
+        val row1 = listOf(
+            "ض" to "١", "ص" to "٢", "ث" to "٣", "ق" to "٤", "ف" to "٥",
+            "غ" to "٦", "ع" to "٧", "ه" to "٨", "خ" to "٩", "ح" to "٠",
+            "ج" to (if (isNeon) "@" else null)
+        )
+        addArabicHintRow(row1, rowH)
+
+        if (isNeon) {
+            val row2 = listOf(
+                "ش" to null, "س" to null, "ي" to null, "ب" to null,
+                "ل" to "لا", "ا" to "أ", "ت" to null, "ن" to null,
+                "م" to null, "ك" to "گ", "ط" to null
+            )
+            addArabicHintRow(row2, rowH)
+        } else {
+            addKeyRow(listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"), rowHeightDp = rowH)
+        }
+
+        addArabicThirdRow(isNeon, rowH)
+        addArabicBottomRow(isNeon, rowH)
+    }
+
+    private fun addArabicHintRow(keys: List<Pair<String, String?>>, rowHeightDp: Int) {
+        val row = createRowLayout(rowHeightDp)
+        for ((letter, hint) in keys) {
+            val variants = getArabicLongPressVariants(letter, hint)
+            val keyView = createLetterWithHintKey(letter, hint, variants)
+            row.addView(keyView, weightedParams(1.0f))
+        }
+        keysContainer.addView(row)
+    }
+
+    private fun addArabicThirdRow(isNeon: Boolean, rowHeightDp: Int) {
+        val row = createRowLayout(rowHeightDp)
+        val keys = listOf("ذ", "ء", "ؤ", "ر", "ى", "ة", "و", "ز", "ظ", "د")
+        for (k in keys) {
+            val hint = if (isNeon && k == "ى") "ئ" else null
+            val variants = getArabicLongPressVariants(k, hint)
+            val view = if (hint != null) {
+                createLetterWithHintKey(k, hint, variants)
+            } else {
+                createCharKey(k, variants)
+            }
+            row.addView(view, weightedParams(1.0f))
+        }
+        val p = palette()
+        row.addView(
+            createBackspaceKey(p.fnKeyBg, isNeonPill = isNeon),
+            weightedParams(1.35f)
+        )
+        keysContainer.addView(row)
+    }
+
+    private fun addArabicBottomRow(isNeon: Boolean, rowHeightDp: Int) {
+        val row = createRowLayout(rowHeightDp)
+        val p = palette()
+
+        if (isNeon) {
+            val symBtn = createSpecialKey("@؟!", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                currentPage = LayoutPage.SYMBOLS
+                rebuildKeys()
+            }
+            val numBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                currentPage = LayoutPage.NUMBERS
+                rebuildKeys()
+            }
+            val commaBtn = createLetterWithHintKey("،", "-", listOf("-", "؛", "؟", "!"), bgHex = p.fnKeyBg)
+            val spaceBtn = createSpecialKey("🎤  ع", p.keyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                handleSpaceKey()
+            }.apply {
+                attachKeyTouch(
+                    this,
+                    variants = null,
+                    onLongPress = {
+                        vibrateKey()
+                        voiceController.toggleListening(prefs.voiceLanguage)
+                    },
+                    onTap = { handleSpaceKey() }
+                )
+            }
+            val dotBtn = createLetterWithHintKey(".", "؟!", listOf("؟", "!", ":", "ً", "ٌ", "ّ"), bgHex = p.fnKeyBg)
+            val enterBtn = createEnterPillKey()
+
+            row.addView(symBtn, weightedParams(1.35f))
+            row.addView(numBtn, weightedParams(1.25f))
+            row.addView(commaBtn, weightedParams(0.95f))
+            row.addView(spaceBtn, weightedParams(3.85f))
+            row.addView(dotBtn, weightedParams(0.95f))
+            row.addView(enterBtn, weightedParams(1.45f))
+        } else {
+            val numBtn = createSpecialKey("؟٣٢١", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                currentPage = LayoutPage.NUMBERS
+                rebuildKeys()
+            }
+            val commaBtn = createCharKey("،", listOf("؛", "؟", "!"), bgHex = p.fnKeyBg)
+            val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 18f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                toggleKeyboardLanguage()
+            }
+            val spaceBtn = createSpecialKey("العربية", p.keyBg, cornerDp = p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+                handleSpaceKey()
+            }
+            val dotBtn = createCharKey(".", listOf("ً", "ٌ", "ٍ", "ّ", ":", "؟"), bgHex = p.fnKeyBg)
+            val enterBtn = createEnterPillKey()
+
+            row.addView(numBtn, weightedParams(1.45f))
+            row.addView(commaBtn, weightedParams(0.95f))
+            row.addView(langBtn, weightedParams(1.05f))
+            row.addView(spaceBtn, weightedParams(4.3f))
+            row.addView(dotBtn, weightedParams(0.95f))
+            row.addView(enterBtn, weightedParams(1.5f))
+        }
+        keysContainer.addView(row)
+    }
+
+    private fun buildNumberPadKeyboard() {
+        val p = palette()
+        val sz = prefs.keyboardSize
+        val topGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(sz.numberGridHeightDp)
+            )
+        }
+
+        // Left operator column (+, -, *, /)
+        val leftOpsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = keyDrawable(p.fnKeyBg, cornerDp = 12, strokeHex = p.keyStroke)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        for (op in listOf("+", "-", "*", "/")) {
+            val opBtn = TextView(this).apply {
+                text = op
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
+                background = keyDrawable(p.fnKeyBg, cornerDp = 8)
+                attachKeyTouch(this) { handleCharacterKey(op) }
+            }
+            leftOpsCol.addView(opBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+
+        // Center 3x3 digits
+        val centerGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val digitRows = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9")
+        )
+        for (dRow in digitRows) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (digit in dRow) {
+                val btn = TextView(this).apply {
+                    text = digit
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp + 2f)
+                    background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+                    attachKeyTouch(this) { handleCharacterKey(digit) }
+                }
+                r.addView(
+                    btn,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                        setMargins(dp(2), dp(2), dp(2), dp(3))
+                    }
+                )
+            }
+            centerGrid.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+
+        // Right column: %, ␣, ⌫
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val percentBtn = TextView(this).apply {
+            text = "%"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
+            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            attachKeyTouch(this) { handleCharacterKey("%") }
+        }
+        val spaceIconBtn = TextView(this).apply {
+            text = "␣"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
+            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            attachKeyTouch(this) { handleSpaceKey() }
+        }
+        val backBtn = createBackspaceKey(p.fnKeyBg, isNeonPill = prefs.theme == KeyboardTheme.NEON_CYAN)
+
+        rightCol.addView(
+            percentBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(3))
+            }
+        )
+        rightCol.addView(
+            spaceIconBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(3))
+            }
+        )
+        rightCol.addView(
+            backBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(3))
+            }
+        )
+
+        topGrid.addView(
+            leftOpsCol,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f).apply {
+                setMargins(dp(2), dp(2), dp(3), dp(3))
+            }
+        )
+        topGrid.addView(
+            centerGrid,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 4.2f)
+        )
+        topGrid.addView(
+            rightCol,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f)
+        )
+        keysContainer.addView(topGrid)
+
+        // Bottom row: أبج  ,  !?#  0  =  .  →
+        val bottomRow = createRowLayout(sz.rowHeightDp)
+        val backLettersLabel = if (prefs.keyboardLanguage == "EN") "ABC" else "أبج"
+        val lettersBtn = createSpecialKey(backLettersLabel, p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
+            rebuildKeys()
+        }
+        val commaBtn = createCharKey(",", null, bgHex = p.fnKeyBg)
+        val symBtn = createSpecialKey("!?#", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            currentPage = LayoutPage.SYMBOLS
+            rebuildKeys()
+        }
+        val zeroBtn = TextView(this).apply {
+            text = "0"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp + 2f)
+            background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            attachKeyTouch(this) { handleCharacterKey("0") }
+        }
+        val eqBtn = createCharKey("=", null, bgHex = p.fnKeyBg)
+        val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
+        val enterBtn = createEnterPillKey()
+
+        bottomRow.addView(lettersBtn, weightedParams(1.25f))
+        bottomRow.addView(commaBtn, weightedParams(0.85f))
+        bottomRow.addView(symBtn, weightedParams(1.1f))
+        bottomRow.addView(zeroBtn, weightedParams(1.55f))
+        bottomRow.addView(eqBtn, weightedParams(0.95f))
+        bottomRow.addView(dotBtn, weightedParams(0.95f))
+        bottomRow.addView(enterBtn, weightedParams(1.35f))
+        keysContainer.addView(bottomRow)
+    }
+
+    private fun buildEnglishKeyboard() {
+        val p = palette()
+        val isNeon = prefs.theme == KeyboardTheme.NEON_CYAN
+        val rowH = prefs.keyboardSize.rowHeightDp
+        val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p").map { if (isShiftOn) it.uppercase() else it }
+        val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l").map { if (isShiftOn) it.uppercase() else it }
+        val r3 = listOf("z", "x", "c", "v", "b", "n", "m").map { if (isShiftOn) it.uppercase() else it }
+        addKeyRow(r1, rowHeightDp = rowH)
+        addKeyRow(r2, rowHeightDp = rowH, horizontalPaddingDp = 16)
+
+        val row3 = createRowLayout(rowH)
+        val shiftBtn = createSpecialKey(if (isShiftOn) "⬆" else "⇧", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 18f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            isShiftOn = !isShiftOn
+            rebuildKeys()
+        }
+        row3.addView(shiftBtn, weightedParams(1.4f))
+        for (k in r3) {
+            row3.addView(createCharKey(k, null), weightedParams(1.0f))
+        }
+        row3.addView(createBackspaceKey(p.fnKeyBg, isNeonPill = isNeon), weightedParams(1.4f))
+        keysContainer.addView(row3)
+
+        val bottomRow = createRowLayout(rowH)
+        val numBtn = createSpecialKey("?123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            currentPage = LayoutPage.NUMBERS
+            rebuildKeys()
+        }
+        val commaBtn = createCharKey(",", null, bgHex = p.fnKeyBg)
+        val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 18f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            toggleKeyboardLanguage()
+        }
+        val spaceBtn = createSpecialKey("English", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+            handleSpaceKey()
+        }
+        val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
+        val enterBtn = createEnterPillKey()
+
+        bottomRow.addView(numBtn, weightedParams(1.45f))
+        bottomRow.addView(commaBtn, weightedParams(0.95f))
+        bottomRow.addView(langBtn, weightedParams(1.05f))
+        bottomRow.addView(spaceBtn, weightedParams(4.3f))
+        bottomRow.addView(dotBtn, weightedParams(0.95f))
+        bottomRow.addView(enterBtn, weightedParams(1.5f))
+        keysContainer.addView(bottomRow)
+    }
+
+    private fun buildSymbolsKeyboard() {
+        val p = palette()
+        val isNeon = prefs.theme == KeyboardTheme.NEON_CYAN
+        val rowH = prefs.keyboardSize.rowHeightDp
+        addKeyRow(listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"), rowHeightDp = rowH)
+        addKeyRow(listOf("*", "\"", "'", ":", ";", "!", "?", "،", "؛", "\\"), rowHeightDp = rowH)
+
+        val row3 = createRowLayout(rowH)
+        for (k in listOf("~", "`", "|", "^", "=", "{", "}", "[", "]")) {
+            row3.addView(createCharKey(k, null), weightedParams(1.0f))
+        }
+        row3.addView(createBackspaceKey(p.fnKeyBg, isNeonPill = isNeon), weightedParams(1.4f))
+        keysContainer.addView(row3)
+
+        val bottomRow = createRowLayout(rowH)
+        val backLabel = if (prefs.keyboardLanguage == "EN") "ABC" else "أبج"
+        val lettersBtn = createSpecialKey(backLabel, p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
+            rebuildKeys()
+        }
+        val numPadBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            vibrateKey()
+            currentPage = LayoutPage.NUMBERS
+            rebuildKeys()
+        }
+        val spaceBtn = createSpecialKey("مسافة", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+            handleSpaceKey()
+        }
+        val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
+        val enterBtn = createEnterPillKey()
+
+        bottomRow.addView(lettersBtn, weightedParams(1.4f))
+        bottomRow.addView(numPadBtn, weightedParams(1.2f))
+        bottomRow.addView(spaceBtn, weightedParams(4.4f))
+        bottomRow.addView(dotBtn, weightedParams(1.0f))
+        bottomRow.addView(enterBtn, weightedParams(1.5f))
+        keysContainer.addView(bottomRow)
+    }
+
+    private fun addKeyRow(
+        keys: List<String>,
+        rowHeightDp: Int = 50,
+        horizontalPaddingDp: Int = 0
+    ) {
+        val row = createRowLayout(rowHeightDp).apply {
+            if (horizontalPaddingDp > 0) {
+                setPadding(dp(horizontalPaddingDp), 0, dp(horizontalPaddingDp), 0)
+            }
+        }
+        for (k in keys) {
+            val variants = if (currentPage == LayoutPage.ARABIC) getArabicLongPressVariants(k, null) else null
+            row.addView(createCharKey(k, variants), weightedParams(1.0f))
+        }
+        keysContainer.addView(row)
+    }
+
+    private fun createLetterWithHintKey(
+        letter: String,
+        hintText: String?,
+        variants: List<String>?,
+        bgHex: String? = null
+    ): View {
+        val p = palette()
+        val container = FrameLayout(this).apply {
+            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            attachKeyTouch(this, variants) { handleCharacterKey(letter) }
+        }
+
+        val mainLabel = TextView(this).apply {
+            text = letter
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.keyboardSize.keyTextSp)
+        }
+        container.addView(
+            mainLabel,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        if (hintText != null) {
+            val hintView = TextView(this).apply {
+                text = hintText
+                setTextColor(Color.parseColor(p.hintColor))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setPadding(0, dp(2), dp(4), 0)
+            }
+            container.addView(
+                hintView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END
+                )
+            )
+        }
+        return container
+    }
+
+    private fun createRowLayout(heightDp: Int): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp))
+        }
+    }
+
+    private fun createCharKey(
+        text: String,
+        variants: List<String>?,
+        bgHex: String? = null
+    ): TextView {
+        val p = palette()
+        return TextView(this).apply {
+            this.text = text
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.keyboardSize.keyTextSp)
+            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            attachKeyTouch(this, variants) {
+                handleCharacterKey(text)
+                if (currentPage == LayoutPage.ENGLISH && isShiftOn) {
+                    isShiftOn = false
+                    rebuildKeys()
+                }
+            }
+        }
+    }
+
+    private fun createSpecialKey(
+        label: String,
+        bgHex: String,
+        cornerDp: Int = 8,
+        textSizeSp: Float = 15f,
+        bold: Boolean = true,
+        textColorHex: String = "#FFFFFF",
+        strokeHex: String? = null,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(textColorHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            background = keyDrawable(bgHex, cornerDp = cornerDp, strokeHex = strokeHex)
+            attachKeyTouch(this, null, onTap = onClick)
+        }
+    }
+
+    private fun createEnterPillKey(): TextView {
+        val p = palette()
+        return TextView(this).apply {
+            text = "→"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(p.enterText))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = keyDrawable(p.enterBg, cornerDp = p.pillCornerDp, strokeHex = p.enterStroke)
+            attachKeyTouch(this, null) { handleEnterKey() }
+        }
+    }
+
+    private fun attachKeyTouch(
+        view: View,
+        variants: List<String>? = null,
+        onLongPress: (() -> Unit)? = null,
+        onTap: () -> Unit
+    ) {
+        var longPressFired = false
+        var longPressRunnable: Runnable? = null
+
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    longPressFired = false
+                    if (prefs.fastTouchOnDown) {
+                        onTap()
+                    } else if (!variants.isNullOrEmpty() || onLongPress != null) {
+                        val runnable = Runnable {
+                            longPressFired = true
+                            v.isPressed = false
+                            if (onLongPress != null) {
+                                onLongPress()
+                            } else if (!variants.isNullOrEmpty()) {
+                                vibrateKey()
+                                showVariantsPopup(v, variants)
+                            }
+                        }
+                        longPressRunnable = runnable
+                        mainHandler.postDelayed(runnable, prefs.longPressDelayMs.toLong())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.x < -dp(8) || event.x > v.width + dp(8) || event.y < -dp(8) || event.y > v.height + dp(8)) {
+                        v.isPressed = false
+                        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                        longPressRunnable = null
+                        longPressFired = true
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    longPressRunnable = null
+                    if (!prefs.fastTouchOnDown && !longPressFired) {
+                        onTap()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    longPressRunnable = null
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun createBackspaceKey(bgHex: String, isNeonPill: Boolean = false): TextView {
+        val p = palette()
+        return TextView(this).apply {
+            text = "⌫"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(p.fnTextColor))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            background = keyDrawable(
+                bgHex,
+                cornerDp = if (isNeonPill) p.pillCornerDp else p.keyCornerDp,
+                strokeHex = p.keyStroke
+            )
+            setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        handleBackspace()
+                        startDeleteRepeat()
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        stopDeleteRepeat()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun startDeleteRepeat() {
+        stopDeleteRepeat()
+        val runnable = object : Runnable {
+            override fun run() {
+                handleBackspace()
+                mainHandler.postDelayed(this, prefs.deleteRepeatIntervalMs)
+            }
+        }
+        deleteRepeatRunnable = runnable
+        mainHandler.postDelayed(runnable, prefs.longPressDelayMs.toLong())
+    }
+
+    private fun stopDeleteRepeat() {
+        deleteRepeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        deleteRepeatRunnable = null
+    }
+
+    private fun getArabicLongPressVariants(key: String, hintText: String?): List<String>? {
+        val digitAscii = when (hintText) {
+            "١" -> "1"
+            "٢" -> "2"
+            "٣" -> "3"
+            "٤" -> "4"
+            "٥" -> "5"
+            "٦" -> "6"
+            "٧" -> "7"
+            "٨" -> "8"
+            "٩" -> "9"
+            "٠" -> "0"
+            else -> null
+        }
+        val extraLetters = when (key) {
+            "ا" -> listOf("أ", "إ", "آ")
+            "ل" -> listOf("لا", "لأ", "لإ")
+            "ك" -> listOf("گ")
+            "ج" -> listOf("@", "چ")
+            "ه" -> listOf("ة")
+            "ي" -> listOf("ى", "ئ")
+            "ى" -> listOf("ئ", "ي")
+            "ء" -> listOf("ئ", "ؤ")
+            "و" -> listOf("ؤ")
+            "ت" -> listOf("ة")
+            else -> emptyList()
+        }
+        val combined = buildList {
+            if (digitAscii != null) add(digitAscii)
+            if (hintText != null && hintText != "أ" && hintText != "لا" && hintText != "گ" && hintText != "ئ") {
+                add(hintText)
+            }
+            addAll(extraLetters)
+        }.distinct()
+        return combined.ifEmpty { null }
+    }
+
+    private fun showVariantsPopup(anchor: View, variants: List<String>) {
+        val p = palette()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = keyDrawable(p.rootBg, cornerDp = 12, strokeHex = p.hintColor)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val popup = PopupWindow(
+            container,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(46),
+            false
+        ).apply {
+            isOutsideTouchable = true
+        }
+        for (variant in variants) {
+            val btn = TextView(this).apply {
+                text = variant
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = keyDrawable(p.keyBg, cornerDp = 8)
+                setOnClickListener {
+                    handleCharacterKey(variant)
+                    popup.dismiss()
+                }
+            }
+            container.addView(
+                btn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+            )
+        }
+        popup.showAsDropDown(anchor, 0, -anchor.height - dp(50))
+    }
+
+    private fun panelLabel(text: String): TextView {
+        return TextView(this).apply {
+            this.text = text
+            setTextColor(Color.parseColor("#9AA0A6"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(4), dp(2), dp(4), dp(3))
+        }
+    }
+
+    private fun panelChoiceButton(
+        label: String,
+        selected: Boolean,
+        activeBg: String,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(if (selected) Color.WHITE else Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(5), dp(8), dp(5), dp(8))
+            background = keyDrawable(
+                bgHex = if (selected) activeBg else "#242629",
+                cornerDp = 10,
+                strokeHex = if (selected) "#FFFFFF" else "#383A3E"
+            )
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun equalWeightParams(): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        }
+    }
+
+    private fun panelRowParams(): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            setMargins(0, 0, 0, dp(5))
+        }
+    }
+
+    private fun weightedParams(weight: Float): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
+            setMargins(dp(2), dp(2), dp(2), dp(3))
+        }
+    }
+
+    private fun createActionChip(label: String, bgHex: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(11), dp(4), dp(11), dp(4))
+            background = keyDrawable(bgHex, cornerDp = 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun createInfoLabel(label: String, colorHex: String): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.parseColor(colorHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(6), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+    }
+
+    private fun keyDrawable(bgHex: String, cornerDp: Int = 8, strokeHex: String? = null): Drawable {
+        val shape = GradientDrawable().apply {
+            cornerRadius = dp(cornerDp).toFloat()
+            setColor(Color.parseColor(bgHex))
+            if (strokeHex != null) {
+                setStroke(dp(1), Color.parseColor(strokeHex))
+            }
+        }
+        return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#40FFFFFF")), shape, null)
+    }
+
+    private fun vibrateKey() {
+        if (!prefs.vibrationEnabled) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(
+                    VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v?.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(18)
+                }
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+}

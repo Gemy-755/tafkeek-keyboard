@@ -1,0 +1,53 @@
+import XCTest
+@testable import TafkeekKeyboardiOS
+
+final class TafkeekCoreTests: XCTestCase {
+
+    func testTextSplitter() {
+        XCTAssertEqual(
+            TextSplitter.splitText("السلام عليكم ورحمه", wordSpacingMode: .singleSpace),
+            "ا ل س ل ا م ع ل ي ك م و ر ح م ه"
+        )
+        XCTAssertEqual(
+            TextSplitter.splitText("السلام عليكم", wordSpacingMode: .doubleSpace),
+            "ا ل س ل ا م  ع ل ي ك م"
+        )
+    }
+
+    func testCountryThreeLetterLookup() {
+        XCTAssertGreaterThanOrEqual(CountryRepository.allCountries.count, 195)
+        XCTAssertEqual(CountryRepository.search("فرن").first?.displayCapital, "باريس")
+        XCTAssertEqual(CountryRepository.search("سعو").first?.displayCapital, "الرياض")
+        XCTAssertEqual(CountryRepository.search("egy").first?.displayCapital, "Cairo")
+    }
+
+    func testAutoCorrectorAndMath() {
+        XCTAssertEqual(AutoCorrector.autoCorrectWord("هاذا"), "هذا")
+        XCTAssertEqual(AutoCorrector.autoCorrectWord("teh"), "the")
+        XCTAssertEqual(MathEvaluator.evaluateTrailingExpression("25*4")?.formattedResult, "100")
+        XCTAssertEqual(MathEvaluator.evaluateTrailingExpression("٢٥×٤")?.formattedResult, "100")
+    }
+
+    func testWordGameWithoutLabelsAndPerCategorySplit() {
+        let cfg: [GameCategory: GameCategoryConfig] = [
+            .boy: GameCategoryConfig(count: 2, split: true),
+            .girl: GameCategoryConfig(count: 1, split: false)
+        ]
+        let sol = WordGameRepository.solve(letter: "م", configs: cfg)
+        XCTAssertEqual(sol?.formattedText, "م ح م د م ص ط ف ى مريم")
+
+        let parsed = WordGameRepository.parseAndSolve("2 ولد مفكك وبنت و جماد مفكك م", fallbackConfigs: cfg)
+        XCTAssertEqual(parsed?.formattedText, "م ح م د م ص ط ف ى مريم م ف ت ا ح")
+    }
+
+    func testUnscramblerSingleMultiAndFilter() {
+        let one = UnscramblerEngine.shared.solve("ط س غ ه ي ا م ك و ة ن ر ي", wordCountFilter: .one)
+        XCTAssertTrue(one.contains(where: { $0.text == "كهرومغناطيسية" && $0.wordCount == 1 }))
+
+        let two = UnscramblerEngine.shared.solve("( ا ا م د ش ل ر م )", wordCountFilter: .two)
+        XCTAssertTrue(two.contains(where: { $0.text == "دمار شامل" && $0.wordCount == 2 }))
+
+        let three = UnscramblerEngine.shared.solve("ق ب ت ل ي م ا ب ت ك", wordCountFilter: .three)
+        XCTAssertTrue(!three.isEmpty && three.allSatisfy { $0.wordCount == 3 })
+    }
+}

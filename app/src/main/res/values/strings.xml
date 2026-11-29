@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">كيبورد التفكيك والعواصم</string>
+    <string name="ime_name">كيبورد التفكيك والعواصم</string>
+    <string name="subtype_arabic">العربية - التفكيك والعواصم</string>
+    <string name="subtype_english">English - Tafkeek &amp; Capitals</string>
+</resources>
