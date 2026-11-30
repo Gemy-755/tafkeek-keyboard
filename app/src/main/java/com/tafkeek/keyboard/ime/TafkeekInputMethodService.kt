@@ -35,6 +35,10 @@ import com.tafkeek.keyboard.core.AutoCorrector
 import com.tafkeek.keyboard.core.CountryEntry
 import com.tafkeek.keyboard.core.CountryMatch
 import com.tafkeek.keyboard.core.CountryRepository
+import com.tafkeek.keyboard.core.EmojiCategory
+import com.tafkeek.keyboard.core.EmojiEntry
+import com.tafkeek.keyboard.core.EmojiFormatResult
+import com.tafkeek.keyboard.core.EmojiRepository
 import com.tafkeek.keyboard.core.FlagFormatResult
 import com.tafkeek.keyboard.core.GameCategory
 import com.tafkeek.keyboard.core.KeyboardMode
@@ -84,6 +88,7 @@ class TafkeekInputMethodService : InputMethodService() {
     private var isSentenceBufferOpen: Boolean = false
     private var isGameCommandOpen: Boolean = false
     private var isFlagsTextSearchOpen: Boolean = false
+    private var isEmojisTextSearchOpen: Boolean = false
     private var isInternalEdit: Boolean = false
 
     private val sentenceBuffer = StringBuilder()
@@ -94,6 +99,9 @@ class TafkeekInputMethodService : InputMethodService() {
     private val unscrambleBuffer = StringBuilder()
     private val flagSearchBuffer = StringBuilder()
     private val flagSelectedCountries = mutableListOf<CountryEntry>()
+    private val emojiSearchBuffer = StringBuilder()
+    private val emojiSelectedEntries = mutableListOf<EmojiEntry>()
+    private var currentEmojiCategory: EmojiCategory = EmojiCategory.ALL
     private val numberRawBuffer = StringBuilder()
     private var lastFormattedNumber: String = ""
     private var lastNumberUndo: Pair<String, String>? = null
@@ -103,6 +111,8 @@ class TafkeekInputMethodService : InputMethodService() {
     private var lastAutoSolvedClipboardText: String? = null
     private var clipboardFlagsSolution: FlagFormatResult? = null
     private var lastFlagsUndo: String? = null
+    private var clipboardEmojisSolution: EmojiFormatResult? = null
+    private var lastEmojisUndo: String? = null
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         syncSystemClipboardToHistory()
@@ -114,6 +124,9 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         if (prefs.mode == KeyboardMode.FLAGS) {
             refreshFlagsFromClipboard()
+        }
+        if (prefs.mode == KeyboardMode.EMOJIS) {
+            refreshEmojisFromClipboard()
         }
     }
 
@@ -382,6 +395,8 @@ class TafkeekInputMethodService : InputMethodService() {
         unscrambleBuffer.clear()
         flagSearchBuffer.clear()
         flagSelectedCountries.clear()
+        emojiSearchBuffer.clear()
+        emojiSelectedEntries.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
         lastNumberUndo = null
@@ -391,16 +406,20 @@ class TafkeekInputMethodService : InputMethodService() {
         lastAutoCorrectUndo = null
         lastCalcUndo = null
         lastFlagsUndo = null
+        lastEmojisUndo = null
         statusMessage = ""
         isSettingsPanelOpen = false
         isClipboardPanelOpen = false
         isFlagsTextSearchOpen = false
+        isEmojisTextSearchOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         syncSystemClipboardToHistory()
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
         } else if (prefs.mode == KeyboardMode.FLAGS) {
             refreshFlagsFromClipboard()
+        } else if (prefs.mode == KeyboardMode.EMOJIS) {
+            refreshEmojisFromClipboard()
         }
         if (::keysContainer.isInitialized) {
             applyThemeChrome()
@@ -421,6 +440,8 @@ class TafkeekInputMethodService : InputMethodService() {
             refreshUnscrambleFromClipboard(force = false)
         } else if (prefs.mode == KeyboardMode.FLAGS) {
             refreshFlagsFromClipboard()
+        } else if (prefs.mode == KeyboardMode.EMOJIS) {
+            refreshEmojisFromClipboard()
         }
     }
 
@@ -447,7 +468,8 @@ class TafkeekInputMethodService : InputMethodService() {
             normalComposingBuffer.isNotEmpty() ||
             gameLetterBuffer.isNotEmpty() ||
             unscrambleBuffer.isNotEmpty() ||
-            flagSearchBuffer.isNotEmpty()
+            flagSearchBuffer.isNotEmpty() ||
+            emojiSearchBuffer.isNotEmpty()
         if (hasActiveBuffer) {
             val atComposingEnd = candidatesStart >= 0 &&
                 newSelStart == candidatesEnd &&
@@ -683,6 +705,25 @@ class TafkeekInputMethodService : InputMethodService() {
                         setMargins(dp(4), 0, 0, 0)
                     }
                 )
+            } else {
+                val emojiRes = EmojiRepository.formatEmojisSplitAndSolid(clipItem, prefs.wordSpacingMode)
+                if (emojiRes != null && EmojiRepository.extractEmojis(clipItem).size >= 2) {
+                    row.addView(
+                        panelChoiceButton("😀", true, "#BE185D") {
+                            vibrateKey()
+                            detachComposingBuffersAtCursor()
+                            withInternalEdit { currentInputConnection?.commitText(emojiRes.formattedText, 1) }
+                            lastEmojisUndo = emojiRes.formattedText
+                            statusMessage = "😀 ${emojiRes.formattedText}"
+                            isClipboardPanelOpen = false
+                            renderBodyVisibility()
+                            updateTopBarAndSuggestions()
+                        }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            setMargins(dp(4), 0, 0, 0)
+                        }
+                    )
+                }
             }
 
             row.addView(
@@ -707,10 +748,13 @@ class TafkeekInputMethodService : InputMethodService() {
         isGameCommandOpen = false
         isClipboardPanelOpen = false
         isFlagsTextSearchOpen = false
+        isEmojisTextSearchOpen = false
         sentenceBuffer.clear()
         gameCommandBuffer.clear()
         flagSearchBuffer.clear()
         flagSelectedCountries.clear()
+        emojiSearchBuffer.clear()
+        emojiSelectedEntries.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
         lastCapitalUndo = null
@@ -718,6 +762,7 @@ class TafkeekInputMethodService : InputMethodService() {
         lastCalcUndo = null
         lastNumberUndo = null
         lastFlagsUndo = null
+        lastEmojisUndo = null
         statusMessage = ""
         prefs.mode = newMode
         resetSplitPhraseState(baselineFromCursor = (newMode == KeyboardMode.SPLIT))
@@ -728,6 +773,11 @@ class TafkeekInputMethodService : InputMethodService() {
             renderBodyVisibility()
         } else if (newMode == KeyboardMode.FLAGS) {
             refreshFlagsFromClipboard()
+            isSettingsPanelOpen = false
+            rebuildKeys()
+            renderBodyVisibility()
+        } else if (newMode == KeyboardMode.EMOJIS) {
+            refreshEmojisFromClipboard()
             isSettingsPanelOpen = false
             rebuildKeys()
             renderBodyVisibility()
@@ -773,6 +823,12 @@ class TafkeekInputMethodService : InputMethodService() {
             },
             equalWeightParams()
         )
+        modeRow1.addView(
+            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
+                switchMode(KeyboardMode.CALCULATOR)
+            },
+            equalWeightParams()
+        )
         settingsPanelContainer.addView(modeRow1, panelRowParams())
 
         val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -795,8 +851,8 @@ class TafkeekInputMethodService : InputMethodService() {
             equalWeightParams()
         )
         modeRow2.addView(
-            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
-                switchMode(KeyboardMode.CALCULATOR)
+            panelChoiceButton("😀 إيموجي", prefs.mode == KeyboardMode.EMOJIS, "#BE185D") {
+                switchMode(KeyboardMode.EMOJIS)
             },
             equalWeightParams()
         )
@@ -1212,6 +1268,20 @@ class TafkeekInputMethodService : InputMethodService() {
                     statusMessage = "اذكر اسم دولتين مثل: مصر لبنان"
                 }
             }
+            KeyboardMode.EMOJIS -> {
+                val res = EmojiRepository.formatEmojisSplitAndSolid(spoken, prefs.wordSpacingMode)
+                if (res != null) {
+                    emojiSelectedEntries.clear()
+                    emojiSearchBuffer.clear()
+                    ic.finishComposingText()
+                    ic.commitText(res.formattedText, 1)
+                    lastEmojisUndo = res.formattedText
+                    statusMessage = "😀 ${res.formattedText}"
+                } else {
+                    ic.commitText(spoken, 1)
+                    statusMessage = "اذكر اسم إيموجيين مثل: تفاحة سيارة"
+                }
+            }
             KeyboardMode.CALCULATOR,
             KeyboardMode.NORMAL -> {
                 val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
@@ -1242,6 +1312,7 @@ class TafkeekInputMethodService : InputMethodService() {
         gameLetterBuffer.clear()
         unscrambleBuffer.clear()
         flagSearchBuffer.clear()
+        emojiSearchBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
     }
@@ -1563,6 +1634,19 @@ class TafkeekInputMethodService : InputMethodService() {
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
+            KeyboardMode.EMOJIS -> {
+                verifyComposingBufferAtCursor(ic, emojiSearchBuffer)
+                val isLetter = text.all { it.isLetter() }
+                if (isLetter) {
+                    emojiSearchBuffer.append(text)
+                    withInternalEdit { ic.setComposingText(emojiSearchBuffer.toString(), 1) }
+                } else {
+                    emojiSearchBuffer.clear()
+                    withInternalEdit { ic.commitText(text, 1) }
+                }
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
             KeyboardMode.CALCULATOR -> {
                 lastCalcUndo = null
                 withInternalEdit { ic.commitText(text, 1) }
@@ -1783,6 +1867,20 @@ class TafkeekInputMethodService : InputMethodService() {
                 ic.commitText(" ", 1)
                 updateTopBarAndSuggestions()
             }
+            KeyboardMode.EMOJIS -> {
+                if (emojiSearchBuffer.isNotEmpty()) {
+                    val top = EmojiRepository.search(emojiSearchBuffer.toString()).firstOrNull()?.entry
+                    if (top != null) {
+                        ic.commitText("", 1)
+                        emojiSearchBuffer.clear()
+                        selectEmojiEntry(top)
+                        return
+                    }
+                    commitPendingBuffersRaw()
+                }
+                ic.commitText(" ", 1)
+                updateTopBarAndSuggestions()
+            }
             KeyboardMode.CALCULATOR -> {
                 val eval = evaluateBeforeCursor()
                 if (eval != null) {
@@ -1828,6 +1926,15 @@ class TafkeekInputMethodService : InputMethodService() {
             flagSearchBuffer.deleteCharAt(flagSearchBuffer.length - 1)
             withInternalEdit {
                 if (flagSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(flagSearchBuffer.toString(), 1)
+            }
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.EMOJIS && verifyComposingBufferAtCursor(ic, emojiSearchBuffer)) {
+            emojiSearchBuffer.deleteCharAt(emojiSearchBuffer.length - 1)
+            withInternalEdit {
+                if (emojiSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(emojiSearchBuffer.toString(), 1)
             }
             updateTopBarAndSuggestions()
             return
@@ -1958,6 +2065,16 @@ class TafkeekInputMethodService : InputMethodService() {
                 ic.commitText("", 1)
                 flagSearchBuffer.clear()
                 selectFlagCountry(top)
+                return
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.EMOJIS && emojiSearchBuffer.isNotEmpty()) {
+            val top = EmojiRepository.search(emojiSearchBuffer.toString()).firstOrNull()?.entry
+            if (top != null) {
+                ic.commitText("", 1)
+                emojiSearchBuffer.clear()
+                selectEmojiEntry(top)
                 return
             }
         }
@@ -2124,6 +2241,39 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
+    private fun refreshEmojisFromClipboard() {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) return
+        val emojis = EmojiRepository.extractEmojis(clipText)
+        clipboardEmojisSolution = if (emojis.isNotEmpty()) {
+            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode)
+        } else {
+            null
+        }
+        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.EMOJIS) {
+            updateTopBarAndSuggestions()
+        }
+    }
+
+    private fun selectEmojiEntry(entry: EmojiEntry) {
+        lastEmojisUndo = null
+        emojiSelectedEntries.add(entry)
+        if (emojiSelectedEntries.size >= 2) {
+            val e1 = emojiSelectedEntries[0]
+            val e2 = emojiSelectedEntries[1]
+            val sep = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
+            val formatted = "${TextSplitter.splitText(e1.nameAr, prefs.wordSpacingMode)}$sep${e2.nameAr}"
+            withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
+            lastEmojisUndo = formatted
+            emojiSelectedEntries.clear()
+            statusMessage = "😀 ${e1.emoji}${e2.emoji} ← $formatted"
+        } else {
+            statusMessage = ""
+        }
+        updateTopBarAndSuggestions()
+    }
+
     private fun updateTopBarAndSuggestions() {
         val p = palette()
         val mode = prefs.mode
@@ -2133,6 +2283,7 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.WORD_GAME -> "⚙️ أوتوبيس"
             KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
             KeyboardMode.FLAGS -> "⚙️ أعلام"
+            KeyboardMode.EMOJIS -> "⚙️ إيموجي"
             KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
             KeyboardMode.NORMAL -> "⚙️ عادي"
         }
@@ -2144,6 +2295,7 @@ class TafkeekInputMethodService : InputMethodService() {
             mode == KeyboardMode.WORD_GAME -> "#7C3AED"
             mode == KeyboardMode.UNSCRAMBLE -> "#059669"
             mode == KeyboardMode.FLAGS -> "#0F766E"
+            mode == KeyboardMode.EMOJIS -> "#BE185D"
             mode == KeyboardMode.CALCULATOR -> "#0284C7"
             else -> "#2563EB"
         }
@@ -2629,6 +2781,113 @@ class TafkeekInputMethodService : InputMethodService() {
                     contextBarContent.addView(createInfoLabel(msg, "#5EEAD4"))
                 }
             }
+            KeyboardMode.EMOJIS -> {
+                if (emojiSearchBuffer.isNotEmpty()) {
+                    val matches = EmojiRepository.search(emojiSearchBuffer.toString()).take(8)
+                    for (m in matches) {
+                        contextBarContent.addView(createActionChip("${m.entry.emoji} ${m.entry.nameAr}", "#BE185D") {
+                            vibrateKey()
+                            currentInputConnection?.commitText("", 1)
+                            emojiSearchBuffer.clear()
+                            selectEmojiEntry(m.entry)
+                        })
+                    }
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        currentInputConnection?.commitText("", 1)
+                        emojiSearchBuffer.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                } else if (emojiSelectedEntries.isNotEmpty()) {
+                    val e1 = emojiSelectedEntries.first()
+                    val split1 = TextSplitter.splitText(e1.nameAr, prefs.wordSpacingMode)
+                    contextBarContent.addView(createInfoLabel("${e1.emoji} ← $split1 + اختر 2", "#F9A8D4"))
+                    contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
+                        vibrateKey()
+                        withInternalEdit { currentInputConnection?.commitText(split1, 1) }
+                        lastEmojisUndo = split1
+                        emojiSelectedEntries.clear()
+                        statusMessage = "😀 ${e1.emoji} ← $split1"
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("📄 ${e1.nameAr}", "#334155") {
+                        vibrateKey()
+                        withInternalEdit { currentInputConnection?.commitText(e1.nameAr, 1) }
+                        lastEmojisUndo = e1.nameAr
+                        emojiSelectedEntries.clear()
+                        statusMessage = "😀 ${e1.emoji} ← ${e1.nameAr}"
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        emojiSelectedEntries.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                } else {
+                    val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+                    val trailingSpanLen = EmojiRepository.trailingEmojisLength(before)
+                    val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
+                    val inlineEmojis = if (trailingText.isNotEmpty()) EmojiRepository.extractEmojis(trailingText) else emptyList()
+                    val inlineRes = if (inlineEmojis.isNotEmpty()) EmojiRepository.formatEmojisSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
+                    if (inlineRes != null && inlineRes.entries.isNotEmpty()) {
+                        val iconSeq = inlineEmojis.joinToString("")
+                        contextBarContent.addView(createActionChip("😀 حوّل لـ ${inlineRes.formattedText}", "#BE185D") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
+                                withInternalEdit {
+                                    ic.deleteSurroundingText(trailingSpanLen, 0)
+                                    ic.commitText(inlineRes.formattedText, 1)
+                                }
+                                lastEmojisUndo = inlineRes.formattedText
+                                statusMessage = "😀 $iconSeq ← ${inlineRes.formattedText}"
+                                updateTopBarAndSuggestions()
+                            }
+                        })
+                    }
+
+                    val clipRes = clipboardEmojisSolution
+                    if (clipRes != null && clipRes.entries.isNotEmpty()) {
+                        val icons = clipRes.entries.joinToString("") { it.emoji }
+                        contextBarContent.addView(createActionChip("📋 $icons ← ${clipRes.formattedText}", "#059669") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(clipRes.formattedText, 1) }
+                            lastEmojisUndo = clipRes.formattedText
+                            clipboardEmojisSolution = null
+                            statusMessage = "😀 ${clipRes.formattedText}"
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val undoTxt = lastEmojisUndo
+                    if (undoTxt != null) {
+                        contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null) {
+                                val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
+                                if (tail == undoTxt) {
+                                    withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
+                                }
+                            }
+                            lastEmojisUndo = null
+                            statusMessage = ""
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val toggleText = if (isEmojisTextSearchOpen) "😀 الإيموجي" else "⌨️ بحث"
+                    contextBarContent.addView(createActionChip(toggleText, "#334155") {
+                        vibrateKey()
+                        isEmojisTextSearchOpen = !isEmojisTextSearchOpen
+                        rebuildKeys()
+                        updateTopBarAndSuggestions()
+                    })
+
+                    val msg = statusMessage.ifEmpty { "اختر إيموجيين: الأول مفكك والثاني صريح" }
+                    contextBarContent.addView(createInfoLabel(msg, "#F9A8D4"))
+                }
+            }
             KeyboardMode.CALCULATOR -> {
                 if (liveMath == null) {
                     val msg = statusMessage.ifEmpty { "اكتب العملية مثل 25*4 ثم اضغط = للحل فوراً" }
@@ -2813,6 +3072,10 @@ class TafkeekInputMethodService : InputMethodService() {
             buildFlagsPickerGrid()
             return
         }
+        if (prefs.mode == KeyboardMode.EMOJIS && !isEmojisTextSearchOpen && currentPage != LayoutPage.NUMBERS && currentPage != LayoutPage.SYMBOLS) {
+            buildEmojisPickerGrid()
+            return
+        }
         when (currentPage) {
             LayoutPage.ARABIC -> buildArabicKeyboard()
             LayoutPage.ENGLISH -> buildEnglishKeyboard()
@@ -2925,6 +3188,140 @@ class TafkeekInputMethodService : InputMethodService() {
             createSpecialKey("مسح", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 flagSelectedCountries.clear()
+                statusMessage = ""
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.1f)
+        )
+        bottomRow.addView(createBackspaceKey(p.fnKeyBg), weightedParams(1.2f))
+        keysContainer.addView(bottomRow)
+    }
+
+    private fun buildEmojisPickerGrid() {
+        val p = palette()
+        val totalHeight = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
+        val catBarHeight = dp(34)
+        val gridHeight = totalHeight - dp(prefs.keyboardSize.rowHeightDp) - catBarHeight
+
+        // Category tabs strip
+        val catScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, catBarHeight)
+        }
+        val catRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        for (cat in EmojiCategory.values()) {
+            val active = currentEmojiCategory == cat
+            val bg = if (active) "#BE185D" else p.fnKeyBg
+            catRow.addView(createActionChip("${cat.icon} ${cat.labelAr}", bg) {
+                vibrateKey()
+                currentEmojiCategory = cat
+                rebuildKeys()
+            })
+        }
+        catScroll.addView(catRow)
+        keysContainer.addView(catScroll)
+
+        // Scrollable 6-column grid of all emojis in the selected category
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridHeight)
+        }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+
+        val items = EmojiRepository.emojisForCategory(currentEmojiCategory)
+        val cols = 6
+        var idx = 0
+        while (idx < items.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            for (c in 0 until cols) {
+                val entry = items.getOrNull(idx + c)
+                if (entry != null) {
+                    val isSelected = emojiSelectedEntries.any { it.emoji == entry.emoji }
+                    val tile = TextView(this).apply {
+                        text = entry.emoji
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                        background = keyDrawable(
+                            if (isSelected) "#BE185D" else p.keyBg,
+                            cornerDp = 8,
+                            strokeHex = if (isSelected) "#F472B6" else (p.keyStroke ?: "#383A3E")
+                        )
+                        setPadding(dp(2), dp(6), dp(2), dp(6))
+                        setOnClickListener {
+                            vibrateKey()
+                            selectEmojiEntry(entry)
+                            rebuildKeys()
+                        }
+                    }
+                    row.addView(
+                        tile,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(dp(2), dp(2), dp(2), dp(2))
+                        }
+                    )
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
+            }
+            list.addView(row)
+            idx += cols
+        }
+        scroll.addView(list)
+        keysContainer.addView(scroll)
+
+        // Bottom control row inside EMOJIS picker
+        val bottomRow = createRowLayout(prefs.keyboardSize.rowHeightDp)
+        bottomRow.addView(
+            createSpecialKey("١٢٣", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                currentPage = LayoutPage.NUMBERS
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.1f)
+        )
+        bottomRow.addView(
+            createSpecialKey("⌨️ بحث", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                isEmojisTextSearchOpen = true
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.5f)
+        )
+        bottomRow.addView(
+            createSpecialKey("📋 حل الحافظة", "#BE185D", cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = "#FFFFFF") {
+                vibrateKey()
+                refreshEmojisFromClipboard()
+                val res = clipboardEmojisSolution
+                if (res != null && res.entries.isNotEmpty()) {
+                    withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
+                    lastEmojisUndo = res.formattedText
+                    statusMessage = "😀 ${res.formattedText}"
+                } else {
+                    statusMessage = "انسخ إيموجيين مثل ❤️🔥 أو 🍎🚗 أولاً"
+                }
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(2.3f)
+        )
+        bottomRow.addView(
+            createSpecialKey("مسح", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                emojiSelectedEntries.clear()
                 statusMessage = ""
                 rebuildKeys()
                 updateTopBarAndSuggestions()
