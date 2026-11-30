@@ -8,16 +8,31 @@ enum class WordSpacingMode {
     DOUBLE_SPACE
 }
 
+enum class SplitPatternMode(val labelAr: String) {
+    ALL_SPLIT("كله مفكك"),
+    FIRST_SOLID_REST_SPLIT("أول صريح + مفكك"),
+    ALL_SPLIT_LAST_SOLID("مفكك + آخر صريح"),
+    FIRST_SPLIT_REST_SOLID("أول مفكك + صريح")
+}
+
+data class TrailingWordMatch(
+    val word: String,
+    val trailingSpacesLength: Int
+)
+
 object TextSplitter {
 
     /**
-     * Splits a sentence or word so every character/grapheme is separated by a space.
-     * Example: "السلام عليكم ورحمه" -> "ا ل س ل ا م ع ل ي ك م و ر ح م ه" (SINGLE_SPACE)
-     * or with DOUBLE_SPACE between words: "ا ل س ل ا م  ع ل ي ك م  و ر ح م ه"
+     * Splits a sentence or word according to the selected [SplitPatternMode]:
+     * - ALL_SPLIT: every word is split into grapheme clusters.
+     * - FIRST_SOLID_REST_SPLIT: 1st word stays solid, remaining words are split.
+     * - ALL_SPLIT_LAST_SOLID: all words before the last are split, last word stays solid.
+     * - FIRST_SPLIT_REST_SOLID: 1st word is split, remaining words stay solid.
      */
     fun splitText(
         input: String,
-        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE
+        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE,
+        patternMode: SplitPatternMode = SplitPatternMode.ALL_SPLIT
     ): String {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return ""
@@ -31,11 +46,39 @@ object TextSplitter {
                 ""
             } else {
                 val words = cleanLine.split(Regex("\\s+")).filter { it.isNotEmpty() }
-                words.joinToString(wordSeparator) { word ->
-                    splitWord(word)
-                }
+                words.mapIndexed { index, word ->
+                    val shouldSplit = when (patternMode) {
+                        SplitPatternMode.ALL_SPLIT -> true
+                        SplitPatternMode.FIRST_SOLID_REST_SPLIT -> index > 0
+                        SplitPatternMode.ALL_SPLIT_LAST_SOLID -> index < words.lastIndex
+                        SplitPatternMode.FIRST_SPLIT_REST_SOLID -> index == 0
+                    }
+                    if (shouldSplit) splitWord(word) else word
+                }.joinToString(wordSeparator)
             }
         }
+    }
+
+    /**
+     * Finds a trailing non-whitespace word followed by 1+ trailing spaces at the end of [line].
+     * Used during live ALL_SPLIT_LAST_SOLID typing when a new word starts after a space.
+     */
+    fun findTrailingWordBeforeSpaces(line: String): TrailingWordMatch? {
+        if (line.isEmpty() || !line.last().isWhitespace()) return null
+        var idx = line.length
+        while (idx > 0 && line[idx - 1].isWhitespace()) {
+            if (line[idx - 1] == '\n') return null
+            idx--
+        }
+        val spacesLen = line.length - idx
+        if (spacesLen <= 0 || idx <= 0) return null
+        val wordEnd = idx
+        while (idx > 0 && !line[idx - 1].isWhitespace()) {
+            idx--
+        }
+        val word = line.substring(idx, wordEnd)
+        if (word.isEmpty()) return null
+        return TrailingWordMatch(word = word, trailingSpacesLength = spacesLen)
     }
 
     /**

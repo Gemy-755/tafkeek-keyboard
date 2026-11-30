@@ -38,6 +38,7 @@ import com.tafkeek.keyboard.core.KeyboardMode
 import com.tafkeek.keyboard.core.KeyboardPrefs
 import com.tafkeek.keyboard.core.KeyboardSize
 import com.tafkeek.keyboard.core.KeyboardTheme
+import com.tafkeek.keyboard.core.SplitPatternMode
 import com.tafkeek.keyboard.core.TextSplitter
 import com.tafkeek.keyboard.core.UnscrambleWordCountFilter
 import com.tafkeek.keyboard.core.UnscramblerEngine
@@ -66,6 +67,7 @@ class MainActivity : Activity() {
 
     private lateinit var spacingSingleChip: TextView
     private lateinit var spacingDoubleChip: TextView
+    private val splitPatternChips = linkedMapOf<SplitPatternMode, TextView>()
 
     private lateinit var autoCorrectSwitch: Switch
     private lateinit var autoCapitalSwitch: Switch
@@ -300,6 +302,22 @@ class MainActivity : Activity() {
             spacingRow.addView(spacingSingleChip, chipParams())
             spacingRow.addView(spacingDoubleChip, chipParams())
             card.addView(spacingRow, marginParams(bottomDp = 12))
+
+            card.addView(subLabel("نمط تفكيك العبارات:"))
+            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            SplitPatternMode.values().forEachIndexed { idx, sp ->
+                val chip = choiceChip(sp.labelAr) {
+                    prefs.splitPatternMode = sp
+                    refreshSettingsChips()
+                    updateConverterOutput(converterInput.text?.toString().orEmpty())
+                }
+                splitPatternChips[sp] = chip
+                val targetRow = if (idx < 2) splitRow1 else splitRow2
+                targetRow.addView(chip, chipParams())
+            }
+            card.addView(splitRow1, marginParams(bottomDp = 6))
+            card.addView(splitRow2, marginParams(bottomDp = 12))
 
             card.addView(subLabel("حجم الكيبورد:"))
             val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -541,7 +559,7 @@ class MainActivity : Activity() {
 
     private fun updateConverterOutput(raw: String) {
         val sample = raw.ifBlank { "السلام عليكم ورحمه" }
-        converterOutput.text = TextSplitter.splitText(sample, prefs.wordSpacingMode)
+        converterOutput.text = TextSplitter.splitText(sample, prefs.wordSpacingMode, prefs.splitPatternMode)
     }
 
     private fun updateGameQueryOutput(raw: String) {
@@ -696,6 +714,9 @@ class MainActivity : Activity() {
         }
         for ((f, chip) in unscrambleFilterChips) {
             styleChoiceChip(chip, prefs.unscrambleWordCountFilter == f, "#059669")
+        }
+        for ((sp, chip) in splitPatternChips) {
+            styleChoiceChip(chip, prefs.splitPatternMode == sp, "#0D9488")
         }
 
         if (::autoCorrectSwitch.isInitialized) {

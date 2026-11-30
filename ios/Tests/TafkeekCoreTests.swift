@@ -12,6 +12,18 @@ final class TafkeekCoreTests: XCTestCase {
             TextSplitter.splitText("السلام عليكم", wordSpacingMode: .doubleSpace),
             "ا ل س ل ا م  ع ل ي ك م"
         )
+        XCTAssertEqual(
+            TextSplitter.splitText("السلام عليكم ورحمه", wordSpacingMode: .singleSpace, patternMode: .firstSolidRestSplit),
+            "السلام ع ل ي ك م و ر ح م ه"
+        )
+        XCTAssertEqual(
+            TextSplitter.splitText("السلام عليكم ورحمه", wordSpacingMode: .singleSpace, patternMode: .allSplitLastSolid),
+            "ا ل س ل ا م ع ل ي ك م ورحمه"
+        )
+        XCTAssertEqual(
+            TextSplitter.splitText("السلام عليكم ورحمه", wordSpacingMode: .singleSpace, patternMode: .firstSplitRestSolid),
+            "ا ل س ل ا م عليكم ورحمه"
+        )
     }
 
     func testCountryThreeLetterLookup() {

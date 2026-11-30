@@ -27,6 +27,8 @@ final class KeyboardViewController: UIInputViewController {
     private var flagSelectedCountries: [CountryEntry] = []
     private var numberRawBuffer = ""
     private var lastFormattedNumber = ""
+    private var splitPhraseBaseline = ""
+    private var splitSolidAnchor: String?
 
     private var clipboardAutoSolutions: [UnscrambleSolution] = []
     private var lastAutoSolvedClipboard: String?
@@ -71,6 +73,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         updateHeightConstraint()
         syncSystemClipboardToHistory()
+        splitPhraseBaseline = ""
+        splitSolidAnchor = nil
         if let voiceText = prefs.pendingVoiceText, !voiceText.isEmpty {
             prefs.pendingVoiceText = nil
             handleVoiceResult(voiceText)
@@ -748,6 +752,72 @@ final class KeyboardViewController: UIInputViewController {
         return true
     }
 
+    private func currentLineBeforeCursor() -> String {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if let idx = before.lastIndex(of: "\n") {
+            return String(before[before.index(after: idx)...])
+        }
+        return before
+    }
+
+    private func resetSplitPhraseState(baselineFromCursor: Bool) {
+        splitSolidAnchor = nil
+        splitPhraseBaseline = baselineFromCursor ? currentLineBeforeCursor() : ""
+    }
+
+    private func activeSplitPhraseLine() -> String {
+        let line = currentLineBeforeCursor()
+        if !splitPhraseBaseline.isEmpty && !line.hasPrefix(splitPhraseBaseline) {
+            splitPhraseBaseline = ""
+            splitSolidAnchor = nil
+        }
+        if let anchor = splitSolidAnchor, !line.hasPrefix(anchor) {
+            splitSolidAnchor = nil
+        }
+        if !splitPhraseBaseline.isEmpty && line.hasPrefix(splitPhraseBaseline) {
+            return String(line.dropFirst(splitPhraseBaseline.count))
+        }
+        return line
+    }
+
+    private func handleLiveSplitCharacter(_ text: String) {
+        let prev = textDocumentProxy.documentContextBeforeInput?.last
+        let pattern = prefs.splitPatternMode
+        if pattern == .allSplit {
+            textDocumentProxy.insertText(TextSplitter.formatKeyForLiveSplit(charBeforeCursor: prev, keyText: text))
+            return
+        }
+
+        let activePhrase = activeSplitPhraseLine()
+        switch pattern {
+        case .firstSolidRestSplit:
+            let pastFirstWord = activePhrase.drop(while: { $0.isWhitespace }).contains(where: { $0.isWhitespace })
+            let out = pastFirstWord
+                ? TextSplitter.formatKeyForLiveSplit(charBeforeCursor: prev, keyText: text)
+                : text
+            textDocumentProxy.insertText(out)
+        case .firstSplitRestSolid:
+            let out = (splitSolidAnchor != nil)
+                ? text
+                : TextSplitter.formatKeyForLiveSplit(charBeforeCursor: prev, keyText: text)
+            textDocumentProxy.insertText(out)
+        case .allSplitLastSolid:
+            let isWordStarter = text.contains(where: { $0.isLetter || $0.isNumber })
+            if isWordStarter, let match = TextSplitter.findTrailingWordBeforeSpaces(activePhrase) {
+                let splitPrev = TextSplitter.splitWord(match.word)
+                if splitPrev != match.word {
+                    let wordSep = prefs.wordSpacingMode == .doubleSpace ? "  " : " "
+                    deleteChars(match.word.count + match.trailingSpacesLength)
+                    textDocumentProxy.insertText(splitPrev + wordSep + text)
+                    return
+                }
+            }
+            textDocumentProxy.insertText(text)
+        case .allSplit:
+            textDocumentProxy.insertText(TextSplitter.formatKeyForLiveSplit(charBeforeCursor: prev, keyText: text))
+        }
+    }
+
     private func handleCharacterKey(_ text: String) {
         if prefs.mode == .split && isSentenceBufferOpen {
             sentenceBuffer.append(text)
@@ -782,8 +852,7 @@ final class KeyboardViewController: UIInputViewController {
 
         switch prefs.mode {
         case .split:
-            let prev = textDocumentProxy.documentContextBeforeInput?.last
-            textDocumentProxy.insertText(TextSplitter.formatKeyForLiveSplit(charBeforeCursor: prev, keyText: text))
+            handleLiveSplitCharacter(text)
             statusMessage = ""
         case .capitals:
             if text.allSatisfy({ $0.isLetter }) {
@@ -902,11 +971,17 @@ final class KeyboardViewController: UIInputViewController {
         }
         switch prefs.mode {
         case .split:
+            let activeBeforeSpace = activeSplitPhraseLine()
             let sp = prefs.wordSpacingMode == .doubleSpace ? "  " : " "
             if let last = textDocumentProxy.documentContextBeforeInput?.last, last.isWhitespace {
                 if prefs.wordSpacingMode == .doubleSpace { textDocumentProxy.insertText(" ") }
             } else {
                 textDocumentProxy.insertText(sp)
+            }
+            if prefs.splitPatternMode == .firstSplitRestSolid &&
+                splitSolidAnchor == nil &&
+                !activeBeforeSpace.trimmingCharacters(in: .whitespaces).isEmpty {
+                splitSolidAnchor = currentLineBeforeCursor()
             }
         case .capitals:
             if !capitalComposingBuffer.isEmpty {
@@ -993,7 +1068,7 @@ final class KeyboardViewController: UIInputViewController {
     private func handleEnterKey() {
         if prefs.mode == .split && isSentenceBufferOpen {
             let processed = prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(sentenceBuffer) : sentenceBuffer
-            let split = TextSplitter.splitText(processed, wordSpacingMode: prefs.wordSpacingMode)
+            let split = TextSplitter.splitText(processed, wordSpacingMode: prefs.wordSpacingMode, patternMode: prefs.splitPatternMode)
             if !split.isEmpty { textDocumentProxy.insertText(split) }
             sentenceBuffer = ""
             isSentenceBufferOpen = false
@@ -1027,6 +1102,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         commitPendingBuffersRaw()
         textDocumentProxy.insertText("\n")
+        resetSplitPhraseState(baselineFromCursor: false)
         updateTopBar()
     }
 
@@ -1034,7 +1110,7 @@ final class KeyboardViewController: UIInputViewController {
         switch prefs.mode {
         case .split:
             let processed = prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(spoken) : spoken
-            textDocumentProxy.insertText(TextSplitter.splitText(processed, wordSpacingMode: prefs.wordSpacingMode))
+            textDocumentProxy.insertText(TextSplitter.splitText(processed, wordSpacingMode: prefs.wordSpacingMode, patternMode: prefs.splitPatternMode))
         case .capitals:
             if let match = CountryRepository.findByVoiceQuery(spoken) {
                 textDocumentProxy.insertText(match.displayCapital)
@@ -1152,7 +1228,7 @@ final class KeyboardViewController: UIInputViewController {
                 self.isInternalEdit = true
                 defer { self.isInternalEdit = false }
                 let toInsert = self.clipboardPasteAsSplit
-                    ? TextSplitter.splitText(self.prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(item) : item, wordSpacingMode: self.prefs.wordSpacingMode)
+                    ? TextSplitter.splitText(self.prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(item) : item, wordSpacingMode: self.prefs.wordSpacingMode, patternMode: self.prefs.splitPatternMode)
                     : item
                 self.textDocumentProxy.insertText(toInsert)
                 self.isClipboardOpen = false
@@ -1212,7 +1288,15 @@ final class KeyboardViewController: UIInputViewController {
         switch prefs.mode {
         case .split:
             if isSentenceBufferOpen {
-                addTopChip("✅ فكك", bg: .systemTeal) { [weak self] in self?.handleEnterKey() }
+                addTopChip("✅ فكك (\(prefs.splitPatternMode.labelAr))", bg: .systemTeal) { [weak self] in self?.handleEnterKey() }
+                addTopChip("🔀 نمط", bg: keyFnBg) { [weak self] in
+                    guard let self else { return }
+                    let all = SplitPatternMode.allCases
+                    let nextIdx = ((all.firstIndex(of: self.prefs.splitPatternMode) ?? 0) + 1) % all.count
+                    self.prefs.splitPatternMode = all[nextIdx]
+                    self.rebuildSettingsPanel()
+                    self.updateTopBar()
+                }
                 addTopChip("✕", bg: keyFnBg) { [weak self] in
                     self?.isSentenceBufferOpen = false
                     self?.sentenceBuffer = ""
@@ -1232,6 +1316,23 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 addTopLabel(sentenceBuffer.isEmpty ? "اكتب جملة عادية..." : sentenceBuffer)
             } else {
+                for sp in SplitPatternMode.allCases {
+                    let active = prefs.splitPatternMode == sp
+                    addTopChip(sp.labelAr, bg: active ? .systemTeal : keyFnBg) { [weak self] in
+                        guard let self else { return }
+                        self.prefs.splitPatternMode = sp
+                        self.resetSplitPhraseState(baselineFromCursor: true)
+                        self.rebuildSettingsPanel()
+                        self.updateTopBar()
+                    }
+                }
+                if prefs.splitPatternMode != .allSplit {
+                    addTopChip("🔄 عبارة", bg: keyFnBg) { [weak self] in
+                        self?.resetSplitPhraseState(baselineFromCursor: true)
+                        self?.statusMessage = "تم بدء عبارة جديدة"
+                        self?.updateTopBar()
+                    }
+                }
                 addTopChip("📝 جملة", bg: .systemTeal) { [weak self] in
                     self?.isSentenceBufferOpen = true
                     self?.isSettingsOpen = false
@@ -1239,12 +1340,14 @@ final class KeyboardViewController: UIInputViewController {
                     self?.updatePanelVisibility()
                     self?.updateTopBar()
                 }
-                addTopChip("📋 الحافظة", bg: keyFnBg) { [weak self] in
+                addTopChip("📋 فكك", bg: keyFnBg) { [weak self] in
                     guard let self, let clip = UIPasteboard.general.string else { return }
                     let proc = self.prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(clip) : clip
-                    self.textDocumentProxy.insertText(TextSplitter.splitText(proc, wordSpacingMode: self.prefs.wordSpacingMode))
+                    self.textDocumentProxy.insertText(TextSplitter.splitText(proc, wordSpacingMode: self.prefs.wordSpacingMode, patternMode: self.prefs.splitPatternMode))
                 }
-                addTopLabel(statusMessage.isEmpty ? "مود التفكيك: اكتب أو اضغط 🎙️" : statusMessage)
+                if !statusMessage.isEmpty {
+                    addTopLabel(statusMessage)
+                }
             }
         case .capitals:
             if !capitalComposingBuffer.isEmpty {
@@ -1497,6 +1600,29 @@ final class KeyboardViewController: UIInputViewController {
         })
         settingsStack.addArrangedSubview(delayRow)
 
+        // Phrase split patterns when active
+        if prefs.mode == .split {
+            let all = SplitPatternMode.allCases
+            let spRow1 = makeSettingsRow(Array(all.prefix(2)).map { sp in
+                (sp.labelAr, prefs.splitPatternMode == sp, { [weak self] in
+                    self?.prefs.splitPatternMode = sp
+                    self?.resetSplitPhraseState(baselineFromCursor: true)
+                    self?.rebuildSettingsPanel()
+                    self?.updateTopBar()
+                })
+            })
+            let spRow2 = makeSettingsRow(Array(all.dropFirst(2)).map { sp in
+                (sp.labelAr, prefs.splitPatternMode == sp, { [weak self] in
+                    self?.prefs.splitPatternMode = sp
+                    self?.resetSplitPhraseState(baselineFromCursor: true)
+                    self?.rebuildSettingsPanel()
+                    self?.updateTopBar()
+                })
+            })
+            settingsStack.addArrangedSubview(spRow1)
+            settingsStack.addArrangedSubview(spRow2)
+        }
+
         // Word game per-category controls when active
         if prefs.mode == .wordGame {
             for cat in GameCategory.allCases {
@@ -1532,6 +1658,7 @@ final class KeyboardViewController: UIInputViewController {
         flagSelectedCountries.removeAll()
         isFlagsTextSearchOpen = false
         prefs.mode = mode
+        resetSplitPhraseState(baselineFromCursor: mode == .split)
         if mode == .calculator {
             currentPage = .numbers
             isSettingsOpen = false

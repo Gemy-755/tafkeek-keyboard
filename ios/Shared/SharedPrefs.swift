@@ -108,6 +108,11 @@ public final class SharedPrefs {
         set { defaults.set(newValue.rawValue, forKey: "word_spacing_mode") }
     }
 
+    public var splitPatternMode: SplitPatternMode {
+        get { SplitPatternMode(rawValue: defaults.string(forKey: "split_pattern_mode") ?? "") ?? .allSplit }
+        set { defaults.set(newValue.rawValue, forKey: "split_pattern_mode") }
+    }
+
     public var fastTouchOnDown: Bool {
         get { defaults.bool(forKey: "fast_touch_on_down") }
         set { defaults.set(newValue, forKey: "fast_touch_on_down") }

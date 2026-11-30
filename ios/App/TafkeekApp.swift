@@ -132,7 +132,7 @@ final class AppViewModel: ObservableObject {
                 if let result {
                     let spoken = result.bestTranscription.formattedString
                     self.testInput = spoken
-                    self.splitPreview = TextSplitter.splitText(spoken, wordSpacingMode: self.prefs.wordSpacingMode)
+                    self.splitPreview = TextSplitter.splitText(spoken, wordSpacingMode: self.prefs.wordSpacingMode, patternMode: self.prefs.splitPatternMode)
                     if result.isFinal {
                         self.prefs.pendingVoiceText = spoken
                         UIPasteboard.general.string = self.splitPreview

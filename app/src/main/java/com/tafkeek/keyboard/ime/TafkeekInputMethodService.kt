@@ -45,6 +45,7 @@ import com.tafkeek.keyboard.core.MathEvalResult
 import com.tafkeek.keyboard.core.MathEvaluator
 import com.tafkeek.keyboard.core.NumberTransformMode
 import com.tafkeek.keyboard.core.NumberTransformer
+import com.tafkeek.keyboard.core.SplitPatternMode
 import com.tafkeek.keyboard.core.TextSplitter
 import com.tafkeek.keyboard.core.UnscrambleSolution
 import com.tafkeek.keyboard.core.UnscrambleWordCountFilter
@@ -96,6 +97,8 @@ class TafkeekInputMethodService : InputMethodService() {
     private val numberRawBuffer = StringBuilder()
     private var lastFormattedNumber: String = ""
     private var lastNumberUndo: Pair<String, String>? = null
+    private var splitPhraseBaseline: String = ""
+    private var splitSolidAnchor: String? = null
     private var clipboardAutoSolutions: List<UnscrambleSolution> = emptyList()
     private var lastAutoSolvedClipboardText: String? = null
     private var clipboardFlagsSolution: FlagFormatResult? = null
@@ -106,6 +109,32 @@ class TafkeekInputMethodService : InputMethodService() {
         if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
             rebuildClipboardPanel()
         }
+        if (prefs.mode == KeyboardMode.SPLIT) {
+            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
+            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val patterns = SplitPatternMode.values()
+            patterns.forEachIndexed { idx, sp ->
+                val targetRow = if (idx < 2) splitRow1 else splitRow2
+                targetRow.addView(
+                    panelChoiceButton(
+                        sp.labelAr,
+                        prefs.splitPatternMode == sp,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.splitPatternMode = sp
+                        resetSplitPhraseState(baselineFromCursor = true)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(splitRow1, panelRowParams())
+            settingsPanelContainer.addView(splitRow2, panelRowParams())
+        }
+
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = true)
         }
@@ -382,6 +411,8 @@ class TafkeekInputMethodService : InputMethodService() {
         numberRawBuffer.clear()
         lastFormattedNumber = ""
         lastNumberUndo = null
+        splitPhraseBaseline = ""
+        splitSolidAnchor = null
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
@@ -392,6 +423,32 @@ class TafkeekInputMethodService : InputMethodService() {
         isFlagsTextSearchOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         syncSystemClipboardToHistory()
+        if (prefs.mode == KeyboardMode.SPLIT) {
+            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
+            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val patterns = SplitPatternMode.values()
+            patterns.forEachIndexed { idx, sp ->
+                val targetRow = if (idx < 2) splitRow1 else splitRow2
+                targetRow.addView(
+                    panelChoiceButton(
+                        sp.labelAr,
+                        prefs.splitPatternMode == sp,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.splitPatternMode = sp
+                        resetSplitPhraseState(baselineFromCursor = true)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(splitRow1, panelRowParams())
+            settingsPanelContainer.addView(splitRow2, panelRowParams())
+        }
+
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
         } else if (prefs.mode == KeyboardMode.FLAGS) {
@@ -605,7 +662,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         detachComposingBuffersAtCursor()
                         val toInsert = if (clipboardPasteAsSplit) {
                             val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clipItem) else clipItem
-                            TextSplitter.splitText(processed, prefs.wordSpacingMode)
+                            TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode)
                         } else {
                             clipItem
                         }
@@ -619,7 +676,33 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             row.addView(previewView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-            if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            if (prefs.mode == KeyboardMode.SPLIT) {
+            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
+            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val patterns = SplitPatternMode.values()
+            patterns.forEachIndexed { idx, sp ->
+                val targetRow = if (idx < 2) splitRow1 else splitRow2
+                targetRow.addView(
+                    panelChoiceButton(
+                        sp.labelAr,
+                        prefs.splitPatternMode == sp,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.splitPatternMode = sp
+                        resetSplitPhraseState(baselineFromCursor = true)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(splitRow1, panelRowParams())
+            settingsPanelContainer.addView(splitRow2, panelRowParams())
+        }
+
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
                 row.addView(
                     panelChoiceButton("🧩", true, "#059669") {
                         vibrateKey()
@@ -702,6 +785,7 @@ class TafkeekInputMethodService : InputMethodService() {
         lastFlagsUndo = null
         statusMessage = ""
         prefs.mode = newMode
+        resetSplitPhraseState(baselineFromCursor = (newMode == KeyboardMode.SPLIT))
         if (newMode == KeyboardMode.CALCULATOR) {
             currentPage = LayoutPage.NUMBERS
             isSettingsPanelOpen = false
@@ -918,6 +1002,32 @@ class TafkeekInputMethodService : InputMethodService() {
         )
         settingsPanelContainer.addView(acRow, panelRowParams())
 
+        if (prefs.mode == KeyboardMode.SPLIT) {
+            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
+            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val patterns = SplitPatternMode.values()
+            patterns.forEachIndexed { idx, sp ->
+                val targetRow = if (idx < 2) splitRow1 else splitRow2
+                targetRow.addView(
+                    panelChoiceButton(
+                        sp.labelAr,
+                        prefs.splitPatternMode == sp,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.splitPatternMode = sp
+                        resetSplitPhraseState(baselineFromCursor = true)
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(splitRow1, panelRowParams())
+            settingsPanelContainer.addView(splitRow2, panelRowParams())
+        }
+
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             settingsPanelContainer.addView(panelLabel("عدد الكلمات المطلوبة في المبعثر:"))
             val wcRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1094,7 +1204,7 @@ class TafkeekInputMethodService : InputMethodService() {
         when (prefs.mode) {
             KeyboardMode.SPLIT -> {
                 val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
-                val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+                val split = TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode)
                 if (split.isNotEmpty()) {
                     if (isSentenceBufferOpen) {
                         sentenceBuffer.clear()
@@ -1310,6 +1420,99 @@ class TafkeekInputMethodService : InputMethodService() {
         return beforeCurrent.split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+")).lastOrNull { it.isNotBlank() }
     }
 
+    private fun currentLineBeforeCursor(ic: InputConnection): String {
+        val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        return before.substringAfterLast('\n')
+    }
+
+    private fun resetSplitPhraseState(baselineFromCursor: Boolean) {
+        splitSolidAnchor = null
+        val ic = currentInputConnection
+        splitPhraseBaseline = if (baselineFromCursor && ic != null) {
+            currentLineBeforeCursor(ic)
+        } else {
+            ""
+        }
+    }
+
+    private fun activeSplitPhraseLine(ic: InputConnection): String {
+        val line = currentLineBeforeCursor(ic)
+        if (splitPhraseBaseline.isNotEmpty() && !line.startsWith(splitPhraseBaseline)) {
+            splitPhraseBaseline = ""
+            splitSolidAnchor = null
+        }
+        val anchor = splitSolidAnchor
+        if (anchor != null && !line.startsWith(anchor)) {
+            splitSolidAnchor = null
+        }
+        return if (splitPhraseBaseline.isNotEmpty() && line.startsWith(splitPhraseBaseline)) {
+            line.removePrefix(splitPhraseBaseline)
+        } else {
+            line
+        }
+    }
+
+    private fun handleLiveSplitCharacter(ic: InputConnection, text: String) {
+        val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+        val pattern = prefs.splitPatternMode
+        if (pattern == SplitPatternMode.ALL_SPLIT) {
+            val formatted = TextSplitter.formatKeyForLiveSplit(beforeChar, text)
+            withInternalEdit { ic.commitText(formatted, 1) }
+            return
+        }
+
+        val activePhrase = activeSplitPhraseLine(ic)
+        when (pattern) {
+            SplitPatternMode.FIRST_SOLID_REST_SPLIT -> {
+                val pastFirstWord = activePhrase.trimStart().any { it.isWhitespace() }
+                val out = if (pastFirstWord) {
+                    TextSplitter.formatKeyForLiveSplit(beforeChar, text)
+                } else {
+                    text
+                }
+                withInternalEdit { ic.commitText(out, 1) }
+            }
+            SplitPatternMode.FIRST_SPLIT_REST_SOLID -> {
+                val out = if (splitSolidAnchor != null) {
+                    text
+                } else {
+                    TextSplitter.formatKeyForLiveSplit(beforeChar, text)
+                }
+                withInternalEdit { ic.commitText(out, 1) }
+            }
+            SplitPatternMode.ALL_SPLIT_LAST_SOLID -> {
+                val isWordStarter = text.any { it.isLetterOrDigit() }
+                val trailingMatch = if (isWordStarter) {
+                    TextSplitter.findTrailingWordBeforeSpaces(activePhrase)
+                } else {
+                    null
+                }
+                if (trailingMatch != null) {
+                    val splitPrev = TextSplitter.splitWord(trailingMatch.word)
+                    if (splitPrev != trailingMatch.word) {
+                        val wordSep = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
+                        val deleteLen = trailingMatch.word.length + trailingMatch.trailingSpacesLength
+                        ic.beginBatchEdit()
+                        try {
+                            withInternalEdit {
+                                ic.deleteSurroundingText(deleteLen, 0)
+                                ic.commitText("$splitPrev$wordSep$text", 1)
+                            }
+                        } finally {
+                            ic.endBatchEdit()
+                        }
+                        return
+                    }
+                }
+                withInternalEdit { ic.commitText(text, 1) }
+            }
+            SplitPatternMode.ALL_SPLIT -> {
+                val formatted = TextSplitter.formatKeyForLiveSplit(beforeChar, text)
+                withInternalEdit { ic.commitText(formatted, 1) }
+            }
+        }
+    }
+
     private fun handleCharacterKey(text: String) {
         vibrateKey()
         val ic = currentInputConnection ?: return
@@ -1349,9 +1552,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
         when (prefs.mode) {
             KeyboardMode.SPLIT -> {
-                val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
-                val formatted = TextSplitter.formatKeyForLiveSplit(beforeChar, text)
-                withInternalEdit { ic.commitText(formatted, 1) }
+                handleLiveSplitCharacter(ic, text)
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
@@ -1567,15 +1768,23 @@ class TafkeekInputMethodService : InputMethodService() {
 
         when (prefs.mode) {
             KeyboardMode.SPLIT -> {
+                val activeBeforeSpace = activeSplitPhraseLine(ic)
                 val spaceStr = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
                 val before = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
                 if (before != null && before.isWhitespace()) {
                     if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) {
-                        ic.commitText(" ", 1)
+                        withInternalEdit { ic.commitText(" ", 1) }
                     }
                 } else {
-                    ic.commitText(spaceStr, 1)
+                    withInternalEdit { ic.commitText(spaceStr, 1) }
                 }
+                if (prefs.splitPatternMode == SplitPatternMode.FIRST_SPLIT_REST_SOLID &&
+                    splitSolidAnchor == null &&
+                    activeBeforeSpace.trim().isNotEmpty()
+                ) {
+                    splitSolidAnchor = currentLineBeforeCursor(ic)
+                }
+                updateTopBarAndSuggestions()
             }
             KeyboardMode.CAPITALS -> {
                 if (capitalComposingBuffer.isNotEmpty()) {
@@ -1833,6 +2042,7 @@ class TafkeekInputMethodService : InputMethodService() {
             ic.performEditorAction(actionId)
         } else {
             ic.commitText("\n", 1)
+            resetSplitPhraseState(baselineFromCursor = false)
         }
     }
 
@@ -1841,7 +2051,7 @@ class TafkeekInputMethodService : InputMethodService() {
         val raw = sentenceBuffer.toString().trim()
         if (raw.isNotEmpty()) {
             val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(raw) else raw
-            val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+            val split = TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode)
             val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
             val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
             ic.commitText(prefix + split, 1)
@@ -1939,7 +2149,7 @@ class TafkeekInputMethodService : InputMethodService() {
             return
         }
         val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clipText) else clipText
-        val split = TextSplitter.splitText(processed, prefs.wordSpacingMode)
+        val split = TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode)
         val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
         val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
         ic.commitText(prefix + split, 1)
@@ -2123,9 +2333,16 @@ class TafkeekInputMethodService : InputMethodService() {
                 if (isSentenceBufferOpen) {
                     val bufStr = sentenceBuffer.toString()
                     val preview = bufStr.ifEmpty { "اكتب جملة عادية..." }
-                    contextBarContent.addView(createActionChip("✅ فكك وأرسل", "#0D9488") {
+                    contextBarContent.addView(createActionChip("✅ فكك (${prefs.splitPatternMode.labelAr})", "#0D9488") {
                         vibrateKey()
                         commitSentenceBufferSplit()
+                    })
+                    contextBarContent.addView(createActionChip("🔀 نمط", "#334155") {
+                        vibrateKey()
+                        val vals = SplitPatternMode.values()
+                        prefs.splitPatternMode = vals[(vals.indexOf(prefs.splitPatternMode) + 1) % vals.size]
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
                     })
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
@@ -2159,6 +2376,25 @@ class TafkeekInputMethodService : InputMethodService() {
                     }
                     contextBarContent.addView(createInfoLabel(preview, "#E2E8F0"))
                 } else if (liveMath == null) {
+                    for (sp in SplitPatternMode.values()) {
+                        val active = prefs.splitPatternMode == sp
+                        val bg = if (active) "#0D9488" else "#2A2C30"
+                        contextBarContent.addView(createActionChip(sp.labelAr, bg) {
+                            vibrateKey()
+                            prefs.splitPatternMode = sp
+                            resetSplitPhraseState(baselineFromCursor = true)
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+                    if (prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT) {
+                        contextBarContent.addView(createActionChip("🔄 عبارة", "#334155") {
+                            vibrateKey()
+                            resetSplitPhraseState(baselineFromCursor = true)
+                            statusMessage = "تم بدء عبارة جديدة"
+                            updateTopBarAndSuggestions()
+                        })
+                    }
                     contextBarContent.addView(createActionChip("📝 جملة", "#0F766E") {
                         vibrateKey()
                         isSentenceBufferOpen = true
@@ -2166,12 +2402,13 @@ class TafkeekInputMethodService : InputMethodService() {
                         renderBodyVisibility()
                         updateTopBarAndSuggestions()
                     })
-                    contextBarContent.addView(createActionChip("📋 الحافظة", "#334155") {
+                    contextBarContent.addView(createActionChip("📋 فكك", "#334155") {
                         vibrateKey()
                         pasteAndSplitClipboard()
                     })
-                    val msg = statusMessage.ifEmpty { "مود التفكيك: اكتب أو اضغط 🎤" }
-                    contextBarContent.addView(createInfoLabel(msg, "#9AA0A6"))
+                    if (statusMessage.isNotEmpty()) {
+                        contextBarContent.addView(createInfoLabel(statusMessage, "#9AA0A6"))
+                    }
                 }
             }
             KeyboardMode.CAPITALS -> {

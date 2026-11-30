@@ -44,4 +44,34 @@ class TextSplitterTest {
         assertTrue(TextSplitter.formatKeyForLiveSplit('س', "ل").startsWith(" "))
         assertFalse(TextSplitter.formatKeyForLiveSplit(' ', "ع").startsWith(" "))
     }
+
+    @Test
+    fun phraseSplitPatternsWorkForArabicAndDoubleSpace() {
+        val sample = "السلام عليكم ورحمه"
+
+        assertEquals(
+            "السلام ع ل ي ك م و ر ح م ه",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.FIRST_SOLID_REST_SPLIT)
+        )
+        assertEquals(
+            "ا ل س ل ا م ع ل ي ك م ورحمه",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.ALL_SPLIT_LAST_SOLID)
+        )
+        assertEquals(
+            "ا ل س ل ا م عليكم ورحمه",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.FIRST_SPLIT_REST_SOLID)
+        )
+        assertEquals(
+            "ا ل س ل ا م  عليكم  ورحمه",
+            TextSplitter.splitText(sample, WordSpacingMode.DOUBLE_SPACE, SplitPatternMode.FIRST_SPLIT_REST_SOLID)
+        )
+        assertEquals(
+            "السلام",
+            TextSplitter.splitText("السلام", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.ALL_SPLIT_LAST_SOLID)
+        )
+        assertEquals(
+            TrailingWordMatch("السلام", 1),
+            TextSplitter.findTrailingWordBeforeSpaces("السلام ")
+        )
+    }
 }
