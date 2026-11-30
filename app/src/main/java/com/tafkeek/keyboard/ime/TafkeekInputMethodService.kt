@@ -150,7 +150,6 @@ class TafkeekInputMethodService : InputMethodService() {
     private lateinit var voiceBtn: TextView
     private lateinit var contextScrollView: HorizontalScrollView
     private lateinit var contextBarContent: LinearLayout
-    private lateinit var questionAnswerBanner: LinearLayout
     private lateinit var keysContainer: LinearLayout
     private lateinit var settingsPanelContainer: LinearLayout
     private lateinit var clipboardScrollContainer: ScrollView
@@ -347,14 +346,6 @@ class TafkeekInputMethodService : InputMethodService() {
             }
         )
 
-        questionAnswerBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            visibility = View.GONE
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-        }
-
         keysContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -382,12 +373,6 @@ class TafkeekInputMethodService : InputMethodService() {
         rootContainer.addView(
             topBar,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        rootContainer.addView(
-            questionAnswerBanner,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(dp(2), dp(2), dp(2), dp(2))
-            }
         )
         rootContainer.addView(
             keysContainer,
@@ -2525,107 +2510,9 @@ class TafkeekInputMethodService : InputMethodService() {
             isLikelyQuestion && solved.isNotEmpty() && solved.first().score >= 600 -> solved
             else -> emptyList()
         }
-        if (::contextBarContent.isInitialized) {
+        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.QUESTIONS) {
             updateTopBarAndSuggestions()
         }
-    }
-
-    private fun updateQuestionAnswerBanner() {
-        if (!::questionAnswerBanner.isInitialized) return
-        questionAnswerBanner.removeAllViews()
-
-        val activeQuery = questionBuffer.toString().trim()
-        val typedMatches = if (prefs.mode == KeyboardMode.QUESTIONS && activeQuery.isNotEmpty()) {
-            QuestionRepository.solve(activeQuery, maxResults = 3)
-        } else {
-            emptyList()
-        }
-        val showClipBanner = !isSettingsPanelOpen &&
-            !isClipboardPanelOpen &&
-            currentPage != LayoutPage.NUMBERS &&
-            clipboardQuestionMatches.isNotEmpty() &&
-            (prefs.mode == KeyboardMode.QUESTIONS || prefs.mode == KeyboardMode.SPLIT || prefs.mode == KeyboardMode.NORMAL)
-
-        val matchesToShow = when {
-            typedMatches.isNotEmpty() -> typedMatches
-            showClipBanner -> clipboardQuestionMatches
-            else -> emptyList()
-        }
-
-        if (matchesToShow.isEmpty()) {
-            questionAnswerBanner.visibility = View.GONE
-            return
-        }
-
-        val p = palette()
-        questionAnswerBanner.visibility = View.VISIBLE
-        questionAnswerBanner.background = keyDrawable(p.topStripBg, cornerDp = 12, strokeHex = "#4F46E5")
-
-        val topMatch = matchesToShow.first()
-        val formattedAns = formatQuestionOut(topMatch.entry.answer)
-
-        // Direct answer button (prominent, full remaining width)
-        val ansBtn = TextView(this).apply {
-            text = "✅ $formattedAns"
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = keyDrawable("#059669", cornerDp = 10)
-            setOnClickListener {
-                vibrateKey()
-                withInternalEdit { currentInputConnection?.commitText(formattedAns, 1) }
-                lastQuestionUndo = Pair(activeQuery, formattedAns)
-                if (activeQuery.isNotEmpty()) {
-                    questionBuffer.clear()
-                } else {
-                    dismissedQuestionClip = lastCopiedQuestionClip
-                    clipboardQuestionMatches = emptyList()
-                }
-                statusMessage = "❓ $formattedAns"
-                updateTopBarAndSuggestions()
-            }
-        }
-        questionAnswerBanner.addView(
-            ansBtn,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            }
-        )
-
-        // Live toggle between صريح and مفكك right beside the answer
-        questionAnswerBanner.addView(
-            createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
-                vibrateKey()
-                prefs.questionAnswerSplit = false
-                rebuildSettingsPanel()
-                updateTopBarAndSuggestions()
-            }
-        )
-        questionAnswerBanner.addView(
-            createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
-                vibrateKey()
-                prefs.questionAnswerSplit = true
-                rebuildSettingsPanel()
-                updateTopBarAndSuggestions()
-            }
-        )
-        questionAnswerBanner.addView(
-            createActionChip("✕", "#475569") {
-                vibrateKey()
-                if (activeQuery.isNotEmpty()) {
-                    currentInputConnection?.commitText("", 1)
-                    questionBuffer.clear()
-                } else {
-                    dismissedQuestionClip = lastCopiedQuestionClip
-                    clipboardQuestionMatches = emptyList()
-                }
-                updateTopBarAndSuggestions()
-            }
-        )
     }
 
     private fun updateTopBarAndSuggestions() {
@@ -2679,7 +2566,6 @@ class TafkeekInputMethodService : InputMethodService() {
         }
 
         contextBarContent.removeAllViews()
-        updateQuestionAnswerBanner()
 
         if (voiceController.isListening) {
             contextBarContent.addView(createInfoLabel(statusMessage.ifEmpty { "🎙️ جاري الاستماع..." }, "#F87171"))
@@ -3220,19 +3106,6 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
             }
             KeyboardMode.QUESTIONS -> {
-                contextBarContent.addView(createActionChip("📄 صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
-                    vibrateKey()
-                    prefs.questionAnswerSplit = false
-                    rebuildSettingsPanel()
-                    updateTopBarAndSuggestions()
-                })
-                contextBarContent.addView(createActionChip("✂ مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
-                    vibrateKey()
-                    prefs.questionAnswerSplit = true
-                    rebuildSettingsPanel()
-                    updateTopBarAndSuggestions()
-                })
-
                 val query = questionBuffer.toString()
                 if (query.isNotEmpty()) {
                     val matches = QuestionRepository.solve(query, maxResults = 5)
@@ -3248,6 +3121,18 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         })
                     }
+                    contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = false
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = true
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
                         currentInputConnection?.commitText("", 1)
@@ -3257,9 +3142,24 @@ class TafkeekInputMethodService : InputMethodService() {
                 } else {
                     val before = currentInputConnection?.getTextBeforeCursor(160, 0)?.toString()?.trim().orEmpty()
                     val inlineMatch = if (before.length >= 4) QuestionRepository.solve(before, maxResults = 1).firstOrNull() else null
-                    if (inlineMatch != null) {
+
+                    if (clipboardQuestionMatches.isNotEmpty()) {
+                        for ((idx, m) in clipboardQuestionMatches.take(3).withIndex()) {
+                            val ans = formatQuestionOut(m.entry.answer)
+                            val bg = if (idx == 0) "#059669" else "#334155"
+                            contextBarContent.addView(createActionChip("✅ $ans", bg) {
+                                vibrateKey()
+                                withInternalEdit { currentInputConnection?.commitText(ans, 1) }
+                                lastQuestionUndo = Pair("", ans)
+                                dismissedQuestionClip = lastCopiedQuestionClip
+                                clipboardQuestionMatches = emptyList()
+                                statusMessage = "❓ $ans"
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    } else if (inlineMatch != null) {
                         val ans = formatQuestionOut(inlineMatch.entry.answer)
-                        contextBarContent.addView(createActionChip("⚡ $ans", "#4F46E5") {
+                        contextBarContent.addView(createActionChip("✅ $ans", "#059669") {
                             vibrateKey()
                             withInternalEdit {
                                 currentInputConnection?.commitText(
@@ -3273,19 +3173,26 @@ class TafkeekInputMethodService : InputMethodService() {
                         })
                     }
 
+                    contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = false
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = true
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+
                     if (clipboardQuestionMatches.isNotEmpty()) {
-                        val top = formatQuestionOut(clipboardQuestionMatches.first().entry.answer)
-                        contextBarContent.addView(createActionChip("✅ $top", "#059669") {
+                        contextBarContent.addView(createActionChip("✕", "#475569") {
                             vibrateKey()
-                            withInternalEdit { currentInputConnection?.commitText(top, 1) }
-                            lastQuestionUndo = Pair("", top)
                             dismissedQuestionClip = lastCopiedQuestionClip
                             clipboardQuestionMatches = emptyList()
-                            statusMessage = "❓ $top"
                             updateTopBarAndSuggestions()
                         })
-                    } else if (inlineMatch == null) {
-                        addCopiedClipboardChipIfAny("#4F46E5")
                     }
 
                     val undo = lastQuestionUndo
