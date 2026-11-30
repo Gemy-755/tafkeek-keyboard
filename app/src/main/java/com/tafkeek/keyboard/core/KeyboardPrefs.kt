@@ -155,6 +155,12 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putBoolean(KEY_WORD_GAME_AUTO_INSERT, value).apply()
         }
 
+    var questionAnswerSplit: Boolean
+        get() = prefs.getBoolean(KEY_QUESTION_ANSWER_SPLIT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_QUESTION_ANSWER_SPLIT, value).apply()
+        }
+
     fun getGameCategoryCount(category: GameCategory): Int {
         return prefs.getInt(KEY_GAME_COUNT_PREFIX + category.name, 1).coerceIn(0, 2)
     }
@@ -259,6 +265,7 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
         private const val KEY_NUMBER_TRANSFORM_MODE = "number_transform_mode"
         private const val KEY_WORD_GAME_AUTO_INSERT = "word_game_auto_insert"
+        private const val KEY_QUESTION_ANSWER_SPLIT = "question_answer_split"
         private const val KEY_GAME_COUNT_PREFIX = "game_count_"
         private const val KEY_GAME_SPLIT_PREFIX = "game_split_"
         private const val KEY_GAME_SEPARATOR = "game_separator"

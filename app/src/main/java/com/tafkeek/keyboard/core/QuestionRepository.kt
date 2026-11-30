@@ -359,11 +359,32 @@ object QuestionRepository {
     private val STOP_WORDS = setOf(
         "ما", "هو", "هي", "ماهو", "ماهي", "كم", "عدد", "من", "الذي", "التي", "اين", "تقع", "يقع",
         "يوجد", "توجد", "متى", "كيف", "لماذا", "هل", "اذكر", "سم", "اعطني", "اجب", "عن", "في",
-        "على", "الى", "الي", "عن", "ب", "ل", "و", "او", "ان", "كان", "كانت", "تكون", "يكون",
+        "على", "الى", "الي", "ب", "ل", "و", "او", "ان", "كان", "كانت", "تكون", "يكون",
         "ال", "ايه", "شو", "وش", "ايش", "فين", "امتى", "مين", "بتاع", "اللي", "يسمى", "تسمى",
         "يلقب", "تلقب", "يطلق", "عليه", "عليها", "العالم", "دوله", "دولة", "سوال", "سؤال", "الاجابه",
         "اجابه", "اسم", "تاريخ", "عام", "سنه", "سنة", "اكثر", "حيث", "لدى", "لدي", "كام", "بكام", "قديش"
     )
+
+    /**
+     * Strips optional parenthetical clarifications for concise trivia replies and
+     * formats the answer either solid (صريح) or split (مفكك).
+     */
+    fun formatAnswer(
+        rawAnswer: String,
+        split: Boolean,
+        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE
+    ): String {
+        val concise = rawAnswer
+            .replace(Regex("\\s*\\([^)]*\\)"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifEmpty { rawAnswer.trim() }
+        return if (split) {
+            TextSplitter.splitText(concise, wordSpacingMode)
+        } else {
+            concise
+        }
+    }
 
     private data class IndexedQuestion(
         val entry: QuestionEntry,
@@ -417,11 +438,18 @@ object QuestionRepository {
      * 4. Fuzzy keyword + stopword-stripped search over the full Q&A database
      */
     fun solve(rawQuery: String, maxResults: Int = 5): List<QuestionMatch> {
-        val trimmed = rawQuery.trim()
+        val trimmed = rawQuery
+            .replace(Regex("\\[[^\\]]{1,25}\\]"), " ") // WhatsApp/Telegram copy timestamp prefix
+            .trim()
         if (trimmed.isEmpty()) return emptyList()
 
         val matches = mutableListOf<QuestionMatch>()
-        val normQuery = CountryRepository.normalizeArabic(trimmed)
+        val letterOnlyCount = trimmed.count { it.isLetter() }
+        val normQuery = CountryRepository.normalizeArabic(
+            trimmed.filter { ch ->
+                ch.isLetterOrDigit() || ch.isWhitespace() || ch in listOf('؟', '?', '.', ',', '،', ':', '+', '-', '*', '/', '×', '÷', '=')
+            }
+        )
 
         // 1. Dynamic Capital resolver for any phrasing containing "عاصمة" (e.g. "برمودا عاصمتها ايه؟")
         if (normQuery.contains("عاصم") || normQuery.contains("capital")) {
@@ -454,28 +482,30 @@ object QuestionRepository {
             }
         }
 
-        // 2. Dynamic Flag & Emoji emojis inside query
-        val flags = CountryRepository.extractFlagEmojis(trimmed)
-        if (flags.isNotEmpty()) {
-            CountryRepository.formatFlagsSplitAndSolid(trimmed)?.let { flagRes ->
-                val names = flagRes.countries.joinToString(" + ") { "${it.flag} ${it.nameAr} (${it.capitalAr})" }
-                matches.add(
-                    QuestionMatch(
-                        entry = QuestionEntry("الأعلام: $names", flagRes.formattedText, category = "أعلام"),
-                        score = 1450
-                    )
-                )
-            }
-        } else {
-            val emojis = EmojiRepository.extractEmojis(trimmed)
-            if (emojis.isNotEmpty()) {
-                EmojiRepository.formatEmojisSplitAndSolid(trimmed)?.let { emojiRes ->
+        // 2. Dynamic Flag & Emoji solver only when input is primarily emojis (avoid hijacking text questions like "🤔 كم عدد...")
+        if (letterOnlyCount < 4) {
+            val flags = CountryRepository.extractFlagEmojis(trimmed)
+            if (flags.isNotEmpty()) {
+                CountryRepository.formatFlagsSplitAndSolid(trimmed)?.let { flagRes ->
+                    val names = flagRes.countries.joinToString(" + ") { "${it.flag} ${it.nameAr} (${it.capitalAr})" }
                     matches.add(
                         QuestionMatch(
-                            entry = QuestionEntry("إيموجي", emojiRes.formattedText, category = "إيموجي"),
-                            score = 1420
+                            entry = QuestionEntry("الأعلام: $names", flagRes.formattedText, category = "أعلام"),
+                            score = 1450
                         )
                     )
+                }
+            } else {
+                val emojis = EmojiRepository.extractEmojis(trimmed)
+                if (emojis.isNotEmpty()) {
+                    EmojiRepository.formatEmojisSplitAndSolid(trimmed)?.let { emojiRes ->
+                        matches.add(
+                            QuestionMatch(
+                                entry = QuestionEntry("إيموجي", emojiRes.formattedText, category = "إيموجي"),
+                                score = 1420
+                            )
+                        )
+                    }
                 }
             }
         }

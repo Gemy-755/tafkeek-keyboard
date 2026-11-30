@@ -44,6 +44,14 @@ class QuestionRepositoryTest {
         val math = QuestionRepository.solve("25 * 4").firstOrNull()
         assertEquals("100", math?.entry?.answer)
 
+        val emojiWrapped = QuestionRepository.solve("🤔 كم عدد سور القرآن؟").firstOrNull()
+        assertEquals("114 سورة", emojiWrapped?.entry?.answer)
+
+        assertEquals("أبو بكر الصديق", QuestionRepository.formatAnswer("أبو بكر الصديق", split = false))
+        assertEquals("أ ب و ب ك ر ا ل ص د ي ق", QuestionRepository.formatAnswer("أبو بكر الصديق", split = true))
+        assertEquals("الفهد", QuestionRepository.formatAnswer("الفهد (الشيتا)", split = false))
+        assertEquals("ا ل ف ه د", QuestionRepository.formatAnswer("الفهد (الشيتا)", split = true))
+
         assertTrue(QuestionRepository.allQuestions.size >= 180)
     }
 }
