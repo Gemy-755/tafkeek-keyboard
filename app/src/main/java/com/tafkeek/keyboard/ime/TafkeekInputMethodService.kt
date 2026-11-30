@@ -2436,6 +2436,66 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
+    private fun getLatestClipboardText(): String {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val live = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (live.isNotEmpty()) return live
+        return prefs.getClipboardHistory().firstOrNull().orEmpty()
+    }
+
+    private fun addCopiedClipboardChipIfAny(accentHex: String = "#334155") {
+        val clip = getLatestClipboardText()
+        if (clip.isEmpty()) return
+        val preview = if (clip.length > 26) clip.take(26) + "…" else clip
+        contextBarContent.addView(createActionChip("📋 $preview", accentHex) {
+            vibrateKey()
+            val ic = currentInputConnection ?: return@createActionChip
+            detachComposingBuffersAtCursor()
+            when (prefs.mode) {
+                KeyboardMode.SPLIT -> {
+                    val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clip) else clip
+                    val split = TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode)
+                    val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
+                    val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+                    withInternalEdit { ic.commitText(prefix + split, 1) }
+                }
+                KeyboardMode.CAPITALS -> {
+                    val cap = CountryRepository.search(clip).firstOrNull()?.displayCapital
+                    withInternalEdit { ic.commitText(cap ?: clip, 1) }
+                }
+                KeyboardMode.WORD_GAME -> {
+                    val sol = WordGameRepository.parseAndSolve(clip, prefs.getAllGameCategoryConfigs(), prefs.gameSeparator)
+                    withInternalEdit { ic.commitText(sol?.formattedText ?: clip, 1) }
+                }
+                KeyboardMode.UNSCRAMBLE -> {
+                    refreshUnscrambleFromClipboard(force = true)
+                    if (clipboardAutoSolutions.isEmpty()) {
+                        withInternalEdit { ic.commitText(clip, 1) }
+                    }
+                }
+                KeyboardMode.FLAGS -> {
+                    val res = CountryRepository.formatFlagsSplitAndSolid(clip, prefs.wordSpacingMode)
+                    withInternalEdit { ic.commitText(res?.formattedText ?: clip, 1) }
+                }
+                KeyboardMode.EMOJIS -> {
+                    val res = EmojiRepository.formatEmojisSplitAndSolid(clip, prefs.wordSpacingMode)
+                    withInternalEdit { ic.commitText(res?.formattedText ?: clip, 1) }
+                }
+                KeyboardMode.QUESTIONS -> {
+                    val qSol = QuestionRepository.solve(clip, maxResults = 1).firstOrNull()
+                    val out = qSol?.let { formatQuestionOut(it.entry.answer) } ?: clip
+                    withInternalEdit { ic.commitText(out, 1) }
+                }
+                KeyboardMode.CALCULATOR,
+                KeyboardMode.NORMAL -> {
+                    val math = MathEvaluator.evaluateTrailingExpression(clip)
+                    withInternalEdit { ic.commitText(math?.formattedResult ?: clip, 1) }
+                }
+            }
+            updateTopBarAndSuggestions()
+        })
+    }
+
     private fun formatQuestionOut(rawAnswer: String): String {
         return QuestionRepository.formatAnswer(rawAnswer, prefs.questionAnswerSplit, prefs.wordSpacingMode)
     }
@@ -2716,7 +2776,6 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.SPLIT -> {
                 if (isSentenceBufferOpen) {
                     val bufStr = sentenceBuffer.toString()
-                    val preview = bufStr.ifEmpty { "اكتب جملة عادية..." }
                     contextBarContent.addView(createActionChip("✅ فكك (${prefs.splitPatternMode.labelAr})", "#0D9488") {
                         vibrateKey()
                         commitSentenceBufferSplit()
@@ -2758,7 +2817,11 @@ class TafkeekInputMethodService : InputMethodService() {
                             }
                         }
                     }
-                    contextBarContent.addView(createInfoLabel(preview, "#E2E8F0"))
+                    if (bufStr.isNotEmpty()) {
+                        contextBarContent.addView(createInfoLabel(bufStr, "#E2E8F0"))
+                    } else {
+                        addCopiedClipboardChipIfAny("#334155")
+                    }
                 } else if (liveMath == null) {
                     for (sp in SplitPatternMode.values()) {
                         val active = prefs.splitPatternMode == sp
@@ -2775,7 +2838,6 @@ class TafkeekInputMethodService : InputMethodService() {
                         contextBarContent.addView(createActionChip("🔄 عبارة", "#334155") {
                             vibrateKey()
                             resetSplitPhraseState(baselineFromCursor = true)
-                            statusMessage = "تم بدء عبارة جديدة"
                             updateTopBarAndSuggestions()
                         })
                     }
@@ -2786,33 +2848,23 @@ class TafkeekInputMethodService : InputMethodService() {
                         renderBodyVisibility()
                         updateTopBarAndSuggestions()
                     })
-                    contextBarContent.addView(createActionChip("📋 فكك", "#334155") {
-                        vibrateKey()
-                        pasteAndSplitClipboard()
-                    })
-                    if (statusMessage.isNotEmpty()) {
-                        contextBarContent.addView(createInfoLabel(statusMessage, "#9AA0A6"))
-                    }
+                    addCopiedClipboardChipIfAny("#334155")
                 }
             }
             KeyboardMode.CAPITALS -> {
                 val query = capitalComposingBuffer.toString()
                 if (query.isNotEmpty()) {
                     val matches = CountryRepository.search(query).take(8)
-                    if (matches.isEmpty()) {
-                        contextBarContent.addView(createInfoLabel("لا توجد دولة تطابق: $query", "#FBBF24"))
-                    } else {
-                        for (match in matches) {
-                            val label = "${match.country.flag} ${match.displayCountry} ← ${match.displayCapital}"
-                            contextBarContent.addView(createActionChip(label, "#92400E") {
-                                vibrateKey()
-                                currentInputConnection?.commitText(match.displayCapital, 1)
-                                lastCapitalUndo = Pair(query, match.displayCapital)
-                                capitalComposingBuffer.clear()
-                                statusMessage = label
-                                updateTopBarAndSuggestions()
-                            })
-                        }
+                    for (match in matches) {
+                        val label = "${match.country.flag} ${match.displayCountry} ← ${match.displayCapital}"
+                        contextBarContent.addView(createActionChip(label, "#92400E") {
+                            vibrateKey()
+                            currentInputConnection?.commitText(match.displayCapital, 1)
+                            lastCapitalUndo = Pair(query, match.displayCapital)
+                            capitalComposingBuffer.clear()
+                            statusMessage = label
+                            updateTopBarAndSuggestions()
+                        })
                     }
                 } else {
                     val undo = lastCapitalUndo
@@ -2835,8 +2887,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         })
                     }
                     if (liveMath == null) {
-                        val msg = statusMessage.ifEmpty { "اكتب أول 3 حروف من أي دولة لإظهار عاصمتها" }
-                        contextBarContent.addView(createInfoLabel(msg, "#FCD34D"))
+                        addCopiedClipboardChipIfAny("#92400E")
                     }
                 }
             }
@@ -2860,8 +2911,11 @@ class TafkeekInputMethodService : InputMethodService() {
                         gameCommandBuffer.clear()
                         updateTopBarAndSuggestions()
                     })
-                    val hint = typed.ifEmpty { "اكتب مثلاً: 2 ولد مفكك وبنت م" }
-                    contextBarContent.addView(createInfoLabel(hint, "#E2E8F0"))
+                    if (typed.isNotEmpty()) {
+                        contextBarContent.addView(createInfoLabel(typed, "#E2E8F0"))
+                    } else {
+                        addCopiedClipboardChipIfAny("#6D28D9")
+                    }
                 } else if (gameLetterBuffer.isNotEmpty()) {
                     val sol = WordGameRepository.parseAndSolve(
                         gameLetterBuffer.toString(),
@@ -2876,8 +2930,6 @@ class TafkeekInputMethodService : InputMethodService() {
                             statusMessage = "🎯 حرف ${sol.letter}"
                             updateTopBarAndSuggestions()
                         })
-                    } else {
-                        contextBarContent.addView(createInfoLabel("اكتب حرفاً عربياً (مثلاً: م) أو طلباً مثل ولد مفكك وبنت م", "#C4B5FD"))
                     }
                 } else {
                     contextBarContent.addView(createActionChip("✍️ طلب حر", "#7C3AED") {
@@ -2897,15 +2949,7 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         }
                     )
-                    val summary = prefs.getAllGameCategoryConfigs()
-                        .filterValues { it.count > 0 }
-                        .entries
-                        .joinToString(" ") {
-                            val tag = if (it.value.split) "✂" else ""
-                            "${it.key.labelAr}:${it.value.count}$tag"
-                        }
-                        .ifEmpty { "اضغط ⚙️ لاختيار الفئات" }
-                    contextBarContent.addView(createInfoLabel("اكتب حرفاً ($summary)", "#C4B5FD"))
+                    addCopiedClipboardChipIfAny("#6D28D9")
                 }
             }
             KeyboardMode.UNSCRAMBLE -> {
@@ -2930,19 +2974,15 @@ class TafkeekInputMethodService : InputMethodService() {
                         maxResults = 12,
                         wordCountFilter = filter
                     )
-                    if (solutions.isEmpty()) {
-                        contextBarContent.addView(createInfoLabel("لا توجد نتيجة (${filter.labelAr})...", "#6EE7B7"))
-                    } else {
-                        for (sol in solutions) {
-                            contextBarContent.addView(createActionChip("✅ ${sol.text}", "#059669") {
-                                vibrateKey()
-                                currentInputConnection?.commitText(sol.text, 1)
-                                unscrambleBuffer.clear()
-                                clipboardAutoSolutions = emptyList()
-                                statusMessage = "🧩 ${sol.text}"
-                                updateTopBarAndSuggestions()
-                            })
-                        }
+                    for (sol in solutions) {
+                        contextBarContent.addView(createActionChip("✅ ${sol.text}", "#059669") {
+                            vibrateKey()
+                            currentInputConnection?.commitText(sol.text, 1)
+                            unscrambleBuffer.clear()
+                            clipboardAutoSolutions = emptyList()
+                            statusMessage = "🧩 ${sol.text}"
+                            updateTopBarAndSuggestions()
+                        })
                     }
                 } else if (clipboardAutoSolutions.isNotEmpty()) {
                     for (sol in clipboardAutoSolutions) {
@@ -2960,15 +3000,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         updateTopBarAndSuggestions()
                     })
                 } else {
-                    contextBarContent.addView(createActionChip("📋 الحافظة", "#059669") {
-                        vibrateKey()
-                        refreshUnscrambleFromClipboard(force = true)
-                        if (clipboardAutoSolutions.isEmpty()) {
-                            solveUnscrambleClipboard()
-                        }
-                    })
-                    val msg = statusMessage.ifEmpty { "انسخ الحروف أو اكتبها هنا" }
-                    contextBarContent.addView(createInfoLabel(msg, "#6EE7B7"))
+                    addCopiedClipboardChipIfAny("#059669")
                 }
             }
             KeyboardMode.FLAGS -> {
@@ -2991,7 +3023,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 } else if (flagSelectedCountries.isNotEmpty()) {
                     val c1 = flagSelectedCountries.first()
                     val split1 = TextSplitter.splitText(c1.nameAr, prefs.wordSpacingMode)
-                    contextBarContent.addView(createInfoLabel("${c1.flag} ← $split1 + اختر العلم 2", "#5EEAD4"))
+                    contextBarContent.addView(createInfoLabel("${c1.flag} ← $split1", "#5EEAD4"))
                     contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
                         vibrateKey()
                         withInternalEdit { currentInputConnection?.commitText(split1, 1) }
@@ -3074,8 +3106,9 @@ class TafkeekInputMethodService : InputMethodService() {
                         updateTopBarAndSuggestions()
                     })
 
-                    val msg = statusMessage.ifEmpty { "اختر علمين: الأول مفكك والثاني صريح" }
-                    contextBarContent.addView(createInfoLabel(msg, "#5EEAD4"))
+                    if (clipRes == null || clipRes.countries.isEmpty()) {
+                        addCopiedClipboardChipIfAny("#0F766E")
+                    }
                 }
             }
             KeyboardMode.EMOJIS -> {
@@ -3098,7 +3131,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 } else if (emojiSelectedEntries.isNotEmpty()) {
                     val e1 = emojiSelectedEntries.first()
                     val split1 = TextSplitter.splitText(e1.nameAr, prefs.wordSpacingMode)
-                    contextBarContent.addView(createInfoLabel("${e1.emoji} ← $split1 + اختر 2", "#F9A8D4"))
+                    contextBarContent.addView(createInfoLabel("${e1.emoji} ← $split1", "#F9A8D4"))
                     contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
                         vibrateKey()
                         withInternalEdit { currentInputConnection?.commitText(split1, 1) }
@@ -3181,8 +3214,9 @@ class TafkeekInputMethodService : InputMethodService() {
                         updateTopBarAndSuggestions()
                     })
 
-                    val msg = statusMessage.ifEmpty { "اختر إيموجيين: الأول مفكك والثاني صريح" }
-                    contextBarContent.addView(createInfoLabel(msg, "#F9A8D4"))
+                    if (clipRes == null || clipRes.entries.isEmpty()) {
+                        addCopiedClipboardChipIfAny("#BE185D")
+                    }
                 }
             }
             KeyboardMode.QUESTIONS -> {
@@ -3202,21 +3236,17 @@ class TafkeekInputMethodService : InputMethodService() {
                 val query = questionBuffer.toString()
                 if (query.isNotEmpty()) {
                     val matches = QuestionRepository.solve(query, maxResults = 5)
-                    if (matches.isEmpty()) {
-                        contextBarContent.addView(createInfoLabel("اكتب كلمات أوضح للسؤال...", "#A5B4FC"))
-                    } else {
-                        for ((idx, m) in matches.withIndex()) {
-                            val formatted = formatQuestionOut(m.entry.answer)
-                            val bg = if (idx == 0) "#059669" else "#334155"
-                            contextBarContent.addView(createActionChip("✅ $formatted", bg) {
-                                vibrateKey()
-                                withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
-                                lastQuestionUndo = Pair(query, formatted)
-                                questionBuffer.clear()
-                                statusMessage = "❓ $formatted"
-                                updateTopBarAndSuggestions()
-                            })
-                        }
+                    for ((idx, m) in matches.withIndex()) {
+                        val formatted = formatQuestionOut(m.entry.answer)
+                        val bg = if (idx == 0) "#059669" else "#334155"
+                        contextBarContent.addView(createActionChip("✅ $formatted", bg) {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
+                            lastQuestionUndo = Pair(query, formatted)
+                            questionBuffer.clear()
+                            statusMessage = "❓ $formatted"
+                            updateTopBarAndSuggestions()
+                        })
                     }
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
@@ -3254,16 +3284,8 @@ class TafkeekInputMethodService : InputMethodService() {
                             statusMessage = "❓ $top"
                             updateTopBarAndSuggestions()
                         })
-                    } else {
-                        contextBarContent.addView(createActionChip("📋 حل الحافظة", "#334155") {
-                            vibrateKey()
-                            dismissedQuestionClip = null
-                            refreshQuestionFromClipboard(force = true)
-                            if (clipboardQuestionMatches.isEmpty()) {
-                                statusMessage = "لم أجد إجابة في الحافظة"
-                            }
-                            updateTopBarAndSuggestions()
-                        })
+                    } else if (inlineMatch == null) {
+                        addCopiedClipboardChipIfAny("#4F46E5")
                     }
 
                     val undo = lastQuestionUndo
@@ -3282,17 +3304,11 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         })
                     }
-
-                    if (clipboardQuestionMatches.isEmpty() && inlineMatch == null) {
-                        val msg = statusMessage.ifEmpty { "انسخ أي سؤال أو اكتبه فتظهر إجابته فوراً" }
-                        contextBarContent.addView(createInfoLabel(msg, "#A5B4FC"))
-                    }
                 }
             }
             KeyboardMode.CALCULATOR -> {
                 if (liveMath == null) {
-                    val msg = statusMessage.ifEmpty { "اكتب العملية مثل 25*4 ثم اضغط = للحل فوراً" }
-                    contextBarContent.addView(createInfoLabel(msg, "#7DD3FC"))
+                    addCopiedClipboardChipIfAny("#0284C7")
                 }
             }
             KeyboardMode.NORMAL -> {
