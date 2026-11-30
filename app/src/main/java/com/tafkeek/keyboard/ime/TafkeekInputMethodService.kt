@@ -159,7 +159,10 @@ class TafkeekInputMethodService : InputMethodService() {
         clipboardManager = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also {
             it.addPrimaryClipChangedListener(clipboardListener)
         }
-        Thread { UnscramblerEngine.warmUp() }.start()
+        Thread {
+            UnscramblerEngine.warmUp()
+            AutoCorrector.warmUp()
+        }.start()
         voiceController = VoiceInputController(
             context = this,
             onStateChanged = { _, status ->
@@ -248,6 +251,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
         contextScrollView = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            isFillViewport = true
             setPadding(dp(8), dp(2), dp(8), dp(2))
         }
         contextBarContent = LinearLayout(this).apply {
@@ -1755,6 +1759,25 @@ class TafkeekInputMethodService : InputMethodService() {
         } else {
             null
         }
+        val useThreeSlotStrip = mode == KeyboardMode.NORMAL &&
+            liveMath == null &&
+            statusMessage != "اضغط هنا لتفعيل إذن الميكروفون"
+        if (useThreeSlotStrip) {
+            contextScrollView.background = null
+            contextScrollView.setPadding(dp(2), 0, dp(2), 0)
+            contextBarContent.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(36)
+            )
+        } else {
+            contextScrollView.background = keyDrawable(p.topStripBg, cornerDp = 18, strokeHex = p.keyStroke)
+            contextScrollView.setPadding(dp(8), dp(2), dp(8), dp(2))
+            contextBarContent.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(36)
+            )
+        }
+
         if (liveMath != null) {
             contextBarContent.addView(createActionChip("🧮 حوّل لـ ${liveMath.formattedResult}", "#0284C7") {
                 vibrateKey()
@@ -2027,68 +2050,100 @@ class TafkeekInputMethodService : InputMethodService() {
                 val typingWord = normalComposingBuffer.toString()
                 if (typingWord.isNotEmpty()) {
                     val res = AutoCorrector.suggest(typingWord)
-                    if (res.suggestions.isEmpty()) {
-                        contextBarContent.addView(createInfoLabel(typingWord, "#E2E8F0"))
+                    val strongest = res.suggestions.firstOrNull() ?: typingWord
+                    val others = res.suggestions.filter { it != typingWord && it != strongest }
+
+                    fun commitTypedSuggestion(chosen: String) {
+                        vibrateKey()
+                        val ic = currentInputConnection
+                        val prevWord = ic?.let { previousWordBeforeCurrentBuffer(it, typingWord.length) }
+                        withInternalEdit { ic?.commitText("$chosen ", 1) }
+                        AutoCorrector.recordBigram(prevWord, chosen)
+                        normalComposingBuffer.clear()
+                        lastAutoCorrectUndo = if (chosen != typingWord) Pair(typingWord, "$chosen ") else null
+                        statusMessage = ""
+                        updateTopBarAndSuggestions()
+                    }
+
+                    val rightSlot: Pair<String, () -> Unit>?
+                    val centerSlot: Pair<String, () -> Unit>
+                    val leftSlot: Pair<String, () -> Unit>?
+
+                    if (strongest != typingWord) {
+                        rightSlot = typingWord to { commitTypedSuggestion(typingWord) }
+                        centerSlot = strongest to { commitTypedSuggestion(strongest) }
+                        leftSlot = others.firstOrNull()?.let { alt -> alt to { commitTypedSuggestion(alt) } }
                     } else {
-                        for (idx in res.suggestions.indices) {
-                            val sug = res.suggestions[idx]
-                            val isPrimaryFix = idx == 0 && res.replacement == sug && prefs.autoCorrectEnabled
-                            val bg = if (isPrimaryFix) "#15803D" else "#383A3E"
-                            contextBarContent.addView(createActionChip(sug, bg) {
-                                vibrateKey()
-                                val ic = currentInputConnection
-                                val prevWord = ic?.let { previousWordBeforeCurrentBuffer(it, typingWord.length) }
-                                withInternalEdit { ic?.commitText("$sug ", 1) }
-                                AutoCorrector.recordBigram(prevWord, sug)
-                                normalComposingBuffer.clear()
-                                lastAutoCorrectUndo = if (sug != typingWord) Pair(typingWord, "$sug ") else null
-                                statusMessage = ""
-                                updateTopBarAndSuggestions()
-                            })
-                        }
+                        centerSlot = typingWord to { commitTypedSuggestion(typingWord) }
+                        rightSlot = others.getOrNull(1)?.let { alt -> alt to { commitTypedSuggestion(alt) } }
+                        leftSlot = others.getOrNull(0)?.let { alt -> alt to { commitTypedSuggestion(alt) } }
+                    }
+
+                    if (liveMath == null && useThreeSlotStrip) {
+                        renderThreeSlotSuggestionStrip(rightSlot, centerSlot, leftSlot)
+                    } else {
+                        contextBarContent.addView(createActionChip(centerSlot.first, "#15803D", centerSlot.second))
+                        rightSlot?.let { contextBarContent.addView(createActionChip(it.first, "#383A3E", it.second)) }
+                        leftSlot?.let { contextBarContent.addView(createActionChip(it.first, "#383A3E", it.second)) }
                     }
                 } else {
                     val undo = lastAutoCorrectUndo
-                    if (undo != null) {
-                        contextBarContent.addView(createActionChip("↩ ${undo.first}", "#475569") {
+                    val beforeCursor = currentInputConnection?.getTextBeforeCursor(90, 0)?.toString().orEmpty()
+                    val nextWords = AutoCorrector.predictNextWords(
+                        beforeCursor,
+                        preferEnglish = (currentPage == LayoutPage.ENGLISH),
+                        maxSuggestions = 4
+                    )
+                    val needLeadingSpace = beforeCursor.isNotEmpty() && !beforeCursor.last().isWhitespace()
+                    val prevToken = beforeCursor.trimEnd()
+                        .split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+"))
+                        .lastOrNull { it.isNotBlank() }
+
+                    fun commitNextWord(nextWord: String) {
+                        vibrateKey()
+                        val insertText = (if (needLeadingSpace) " " else "") + "$nextWord "
+                        withInternalEdit { currentInputConnection?.commitText(insertText, 1) }
+                        AutoCorrector.recordBigram(prevToken, nextWord)
+                        lastAutoCorrectUndo = null
+                        statusMessage = ""
+                        updateTopBarAndSuggestions()
+                    }
+
+                    val undoSlot: Pair<String, () -> Unit>? = undo?.let { u ->
+                        "↩ ${u.first}" to {
                             vibrateKey()
                             val ic = currentInputConnection
                             if (ic != null) {
-                                val before = ic.getTextBeforeCursor(undo.second.length, 0)?.toString()
-                                if (before == undo.second) {
+                                val before = ic.getTextBeforeCursor(u.second.length, 0)?.toString()
+                                if (before == u.second) {
                                     withInternalEdit {
-                                        ic.deleteSurroundingText(undo.second.length, 0)
-                                        ic.commitText(undo.first + " ", 1)
+                                        ic.deleteSurroundingText(u.second.length, 0)
+                                        ic.commitText(u.first + " ", 1)
                                     }
                                 }
                             }
                             lastAutoCorrectUndo = null
                             statusMessage = ""
                             updateTopBarAndSuggestions()
-                        })
-                    }
-                    if (liveMath == null) {
-                        val beforeCursor = currentInputConnection?.getTextBeforeCursor(90, 0)?.toString().orEmpty()
-                        val nextWords = AutoCorrector.predictNextWords(
-                            beforeCursor,
-                            preferEnglish = (currentPage == LayoutPage.ENGLISH),
-                            maxSuggestions = 5
-                        )
-                        val needLeadingSpace = beforeCursor.isNotEmpty() && !beforeCursor.last().isWhitespace()
-                        val prevToken = beforeCursor.trimEnd()
-                            .split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+"))
-                            .lastOrNull { it.isNotBlank() }
-                        for (nextWord in nextWords) {
-                            contextBarContent.addView(createActionChip(nextWord, "#383A3E") {
-                                vibrateKey()
-                                val insertText = (if (needLeadingSpace) " " else "") + "$nextWord "
-                                withInternalEdit { currentInputConnection?.commitText(insertText, 1) }
-                                AutoCorrector.recordBigram(prevToken, nextWord)
-                                lastAutoCorrectUndo = null
-                                statusMessage = ""
-                                updateTopBarAndSuggestions()
-                            })
                         }
+                    }
+
+                    val centerWord = nextWords.getOrNull(0)
+                    val rightSlot: Pair<String, () -> Unit>? = undoSlot
+                        ?: nextWords.getOrNull(1)?.let { w -> w to { commitNextWord(w) } }
+                    val centerSlot: Pair<String, () -> Unit>? = centerWord?.let { w -> w to { commitNextWord(w) } }
+                    val leftSlot: Pair<String, () -> Unit>? = if (undoSlot != null) {
+                        nextWords.getOrNull(1)?.let { w -> w to { commitNextWord(w) } }
+                    } else {
+                        nextWords.getOrNull(2)?.let { w -> w to { commitNextWord(w) } }
+                    }
+
+                    if (liveMath == null && useThreeSlotStrip) {
+                        renderThreeSlotSuggestionStrip(rightSlot, centerSlot, leftSlot)
+                    } else if (liveMath == null) {
+                        centerSlot?.let { contextBarContent.addView(createActionChip(it.first, "#383A3E", it.second)) }
+                        rightSlot?.let { contextBarContent.addView(createActionChip(it.first, "#383A3E", it.second)) }
+                        leftSlot?.let { contextBarContent.addView(createActionChip(it.first, "#383A3E", it.second)) }
                     }
                 }
             }
@@ -2099,6 +2154,53 @@ class TafkeekInputMethodService : InputMethodService() {
                 openAppForMicPermission()
             })
         }
+    }
+
+    private fun renderThreeSlotSuggestionStrip(
+        rightSlot: Pair<String, () -> Unit>?,
+        centerSlot: Pair<String, () -> Unit>?,
+        leftSlot: Pair<String, () -> Unit>?
+    ) {
+        fun makeSlotView(slot: Pair<String, () -> Unit>?, isCenterStrong: Boolean): TextView {
+            return TextView(this).apply {
+                text = slot?.first.orEmpty()
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(
+                    Color.parseColor(
+                        if (isCenterStrong) "#FFFFFF" else "#D4D7DC"
+                    )
+                )
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCenterStrong) 16.5f else 15f)
+                typeface = if (isCenterStrong) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setPadding(dp(4), 0, dp(4), 0)
+                if (slot != null) {
+                    val rippleColor = ColorStateList.valueOf(Color.parseColor("#30FFFFFF"))
+                    background = RippleDrawable(rippleColor, null, null)
+                    setOnClickListener { slot.second() }
+                }
+            }
+        }
+
+        fun makeVerticalDivider(): View {
+            return View(this).apply {
+                setBackgroundColor(Color.parseColor("#3F4247"))
+            }
+        }
+
+        val slotParams = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f) }
+        val divParams = {
+            LinearLayout.LayoutParams(dp(1), dp(20)).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        }
+
+        contextBarContent.addView(makeSlotView(rightSlot, isCenterStrong = false), slotParams())
+        contextBarContent.addView(makeVerticalDivider(), divParams())
+        contextBarContent.addView(makeSlotView(centerSlot, isCenterStrong = true), slotParams())
+        contextBarContent.addView(makeVerticalDivider(), divParams())
+        contextBarContent.addView(makeSlotView(leftSlot, isCenterStrong = false), slotParams())
     }
 
     private fun openAppForMicPermission() {

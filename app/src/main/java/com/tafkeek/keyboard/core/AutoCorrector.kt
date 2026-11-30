@@ -1,5 +1,7 @@
 package com.tafkeek.keyboard.core
 
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -128,7 +130,70 @@ object AutoCorrector {
         "انتظر", "تفضل", "مبروك", "بالتوفيق", "مع السلامة", "تصبح على خير"
     )
 
+    private data class RankedArabicWord(
+        val word: String,
+        val norm: String,
+        val rank: Int
+    )
+
     private val arabicWordSet: Set<String> = arabicDictionary.toSet()
+
+    private val corpusEntries: List<RankedArabicWord> by lazy {
+        val seenWords = LinkedHashSet<String>(48000)
+        val ranked = ArrayList<RankedArabicWord>(48000)
+
+        arabicDictionary.forEachIndexed { idx, w ->
+            val clean = w.trim()
+            if (clean.length >= 2 && !clean.contains(' ') && seenWords.add(clean)) {
+                ranked.add(RankedArabicWord(clean, CountryRepository.normalizeArabic(clean), idx))
+            }
+        }
+
+        val stream = AutoCorrector::class.java.getResourceAsStream("/arabic_words.txt")
+        if (stream != null) {
+            runCatching {
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                    var lineIdx = 0
+                    reader.forEachLine { raw ->
+                        val clean = raw.trim()
+                        if (clean.length >= 2 && !clean.contains(' ') && seenWords.add(clean)) {
+                            val norm = CountryRepository.normalizeArabic(clean)
+                            if (norm.length >= 2) {
+                                ranked.add(RankedArabicWord(clean, norm, 1000 + lineIdx))
+                            }
+                        }
+                        lineIdx++
+                    }
+                }
+            }
+        }
+        ranked
+    }
+
+    private val allArabicWordSet: Set<String> by lazy {
+        HashSet<String>(corpusEntries.size * 2).apply {
+            corpusEntries.forEach { add(it.word) }
+        }
+    }
+
+    private val arabicPrefixBuckets: Map<String, List<RankedArabicWord>> by lazy {
+        val map = HashMap<String, MutableList<RankedArabicWord>>(1024)
+        for (entry in corpusEntries) {
+            if (entry.norm.length >= 2) {
+                map.getOrPut(entry.norm.substring(0, 2)) { mutableListOf() }.add(entry)
+            }
+        }
+        map
+    }
+
+    private val arabicFuzzyPool: List<RankedArabicWord> by lazy {
+        corpusEntries.take(5500)
+    }
+
+    fun warmUp() {
+        arabicPrefixBuckets.size
+        allArabicWordSet.size
+    }
 
     // Direct common English typos -> correction
     private val englishDirectFixes: Map<String, String> = mapOf(
@@ -416,29 +481,53 @@ object AutoCorrector {
         }
     }
 
+    private fun collectArabicPrefixMatches(
+        normPrefix: String,
+        excludeWord: String? = null,
+        limit: Int = 4
+    ): List<String> {
+        if (normPrefix.isEmpty()) return emptyList()
+        val pool = if (normPrefix.length >= 2) {
+            arabicPrefixBuckets[normPrefix.substring(0, 2)].orEmpty()
+        } else {
+            corpusEntries.take(250)
+        }
+        val out = ArrayList<String>(limit)
+        val seenNorm = HashSet<String>(limit * 2)
+        if (excludeWord != null) {
+            seenNorm.add(CountryRepository.normalizeArabic(excludeWord))
+        }
+        for (entry in pool) {
+            if (entry.norm.startsWith(normPrefix) && entry.word != excludeWord) {
+                if (seenNorm.add(entry.norm)) {
+                    out.add(entry.word)
+                    if (out.size >= limit) break
+                }
+            }
+        }
+        return out
+    }
+
     private fun suggestArabic(word: String): AutoCorrectResult {
         val collapsed = word.replace(Regex("(.)\\1{2,}"), "$1")
-        val lookupWord = if (collapsed != word && (arabicDirectFixes.containsKey(collapsed) || arabicWordSet.contains(collapsed))) {
+        val lookupWord = if (collapsed != word && (arabicDirectFixes.containsKey(collapsed) || allArabicWordSet.contains(collapsed))) {
             collapsed
         } else {
             word
         }
+        val normLookup = CountryRepository.normalizeArabic(lookupWord)
 
         val direct = arabicDirectFixes[lookupWord]
         if (direct != null && direct != word) {
-            val prefixMatches = arabicDictionary
-                .filter { it.startsWith(lookupWord) && it != direct }
-                .take(3)
+            val prefixMatches = collectArabicPrefixMatches(normLookup, excludeWord = direct, limit = 3)
             return AutoCorrectResult(
                 replacement = direct,
                 suggestions = (listOf(direct) + prefixMatches).distinct()
             )
         }
 
-        if (arabicWordSet.contains(lookupWord)) {
-            val completions = arabicDictionary
-                .filter { it.startsWith(lookupWord) && it != lookupWord }
-                .take(3)
+        if (allArabicWordSet.contains(lookupWord)) {
+            val completions = collectArabicPrefixMatches(normLookup, excludeWord = lookupWord, limit = 3)
             return AutoCorrectResult(
                 replacement = if (lookupWord != word) lookupWord else null,
                 suggestions = (listOf(lookupWord) + completions).distinct()
@@ -456,20 +545,19 @@ object AutoCorrector {
             )
         }
 
-        val prefixMatches = arabicDictionary
-            .filter { CountryRepository.normalizeArabic(it).startsWith(normWord) }
-            .take(4)
+        val prefixMatches = collectArabicPrefixMatches(normWord, limit = 4)
 
         var fuzzyReplacement: String? = null
-        val fuzzyMatches = if (word.length >= 3) {
-            arabicDictionary
-                .map { cand -> cand to editDistance(normWord, CountryRepository.normalizeArabic(cand)) }
+        val fuzzyMatches = if (word.length >= 3 && prefixMatches.isEmpty()) {
+            arabicFuzzyPool
+                .map { cand -> cand to editDistance(normWord, cand.norm) }
                 .filter { (cand, dist) ->
                     val maxDist = if (normWord.length >= 5) 2 else 1
-                    dist in 1..maxDist && abs(cand.length - word.length) <= 1
+                    dist in 1..maxDist && abs(cand.word.length - word.length) <= 1
                 }
-                .sortedBy { it.second }
-                .map { it.first }
+                .sortedWith(compareBy<Pair<RankedArabicWord, Int>> { it.second }.thenBy { it.first.rank })
+                .map { it.first.word }
+                .distinct()
                 .take(3)
         } else {
             emptyList()

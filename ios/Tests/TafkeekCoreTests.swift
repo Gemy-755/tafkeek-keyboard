@@ -24,6 +24,7 @@ final class TafkeekCoreTests: XCTestCase {
     func testAutoCorrectorAndMath() {
         XCTAssertEqual(AutoCorrector.autoCorrectWord("هاذا"), "هذا")
         XCTAssertEqual(AutoCorrector.autoCorrectWord("teh"), "the")
+        XCTAssertTrue(AutoCorrector.suggest("السل").suggestions.contains("السلام"))
         XCTAssertEqual(MathEvaluator.evaluateTrailingExpression("25*4")?.formattedResult, "100")
         XCTAssertEqual(MathEvaluator.evaluateTrailingExpression("٢٥×٤")?.formattedResult, "100")
     }

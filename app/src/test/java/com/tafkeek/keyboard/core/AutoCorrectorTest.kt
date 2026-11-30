@@ -38,8 +38,9 @@ class AutoCorrectorTest {
 
     @Test
     fun suggestsCompletionsForPrefix() {
-        val result = AutoCorrector.suggest("السلا")
+        val result = AutoCorrector.suggest("السل")
         assertTrue(result.suggestions.contains("السلام"))
+        assertTrue(result.suggestions.size >= 2)
     }
 
     @Test

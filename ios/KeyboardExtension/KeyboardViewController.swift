@@ -57,6 +57,7 @@ final class KeyboardViewController: UIInputViewController {
         setupUI()
         DispatchQueue.global(qos: .userInitiated).async {
             UnscramblerEngine.shared.warmUp()
+            AutoCorrector.warmUp()
         }
     }
 
@@ -1097,40 +1098,61 @@ final class KeyboardViewController: UIInputViewController {
             addTopLabel(statusMessage.isEmpty ? "اكتب العملية مثل 25*4 ثم =" : statusMessage)
         case .normal:
             if !normalComposingBuffer.isEmpty {
-                let res = AutoCorrector.suggest(normalComposingBuffer)
-                for sug in res.suggestions {
-                    addTopChip(sug, bg: keyFnBg) { [weak self] in
-                        guard let self else { return }
-                        self.isInternalEdit = true
-                        defer { self.isInternalEdit = false }
-                        let prev = self.previousWordBeforeCurrentBuffer(length: self.normalComposingBuffer.count)
-                        self.deleteChars(self.normalComposingBuffer.count)
-                        self.textDocumentProxy.insertText(sug + " ")
-                        AutoCorrector.recordBigram(previousWord: prev, nextWord: sug)
-                        self.normalComposingBuffer = ""
-                        self.updateTopBar()
-                    }
+                let typing = normalComposingBuffer
+                let res = AutoCorrector.suggest(typing)
+                let strongest = res.suggestions.first ?? typing
+                let others = res.suggestions.filter { $0 != typing && $0 != strongest }
+
+                let commitTyped: (String) -> Void = { [weak self] chosen in
+                    guard let self else { return }
+                    self.isInternalEdit = true
+                    defer { self.isInternalEdit = false }
+                    let prev = self.previousWordBeforeCurrentBuffer(length: self.normalComposingBuffer.count)
+                    self.deleteChars(self.normalComposingBuffer.count)
+                    self.textDocumentProxy.insertText(chosen + " ")
+                    AutoCorrector.recordBigram(previousWord: prev, nextWord: chosen)
+                    self.normalComposingBuffer = ""
+                    self.updateTopBar()
                 }
+
+                let rightSlot: (String, () -> Void)?
+                let centerSlot: (String, () -> Void)
+                let leftSlot: (String, () -> Void)?
+
+                if strongest != typing {
+                    rightSlot = (typing, { commitTyped(typing) })
+                    centerSlot = (strongest, { commitTyped(strongest) })
+                    leftSlot = others.first.map { w in (w, { commitTyped(w) }) }
+                } else {
+                    centerSlot = (typing, { commitTyped(typing) })
+                    rightSlot = others.count > 1 ? (others[1], { commitTyped(others[1]) }) : nil
+                    leftSlot = others.first.map { w in (w, { commitTyped(w) }) }
+                }
+                addThreeSlotSuggestionStrip(rightSlot: rightSlot, centerSlot: centerSlot, leftSlot: leftSlot)
             } else {
                 let beforeCursor = textDocumentProxy.documentContextBeforeInput ?? ""
                 let nextWords = AutoCorrector.predictNextWords(
                     beforeCursor,
                     preferEnglish: currentPage == .english,
-                    maxSuggestions: 5
+                    maxSuggestions: 3
                 )
                 let needLeadingSpace = !beforeCursor.isEmpty && !(beforeCursor.last?.isWhitespace ?? true)
                 let prevTok = beforeCursor.trimmingCharacters(in: .whitespacesAndNewlines)
                     .split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).last.map(String.init)
-                for word in nextWords {
-                    addTopChip(word, bg: keyFnBg) { [weak self] in
-                        guard let self else { return }
-                        self.isInternalEdit = true
-                        defer { self.isInternalEdit = false }
-                        self.textDocumentProxy.insertText((needLeadingSpace ? " " : "") + word + " ")
-                        AutoCorrector.recordBigram(previousWord: prevTok, nextWord: word)
-                        self.updateTopBar()
-                    }
+
+                let commitNext: (String) -> Void = { [weak self] word in
+                    guard let self else { return }
+                    self.isInternalEdit = true
+                    defer { self.isInternalEdit = false }
+                    self.textDocumentProxy.insertText((needLeadingSpace ? " " : "") + word + " ")
+                    AutoCorrector.recordBigram(previousWord: prevTok, nextWord: word)
+                    self.updateTopBar()
                 }
+
+                let centerSlot: (String, () -> Void)? = nextWords.first.map { w in (w, { commitNext(w) }) }
+                let rightSlot: (String, () -> Void)? = nextWords.count > 1 ? (nextWords[1], { commitNext(nextWords[1]) }) : nil
+                let leftSlot: (String, () -> Void)? = nextWords.count > 2 ? (nextWords[2], { commitNext(nextWords[2]) }) : nil
+                addThreeSlotSuggestionStrip(rightSlot: rightSlot, centerSlot: centerSlot, leftSlot: leftSlot)
             }
         }
     }
@@ -1257,6 +1279,53 @@ final class KeyboardViewController: UIInputViewController {
             row.addArrangedSubview(btn)
         }
         return row
+    }
+
+    private func addThreeSlotSuggestionStrip(
+        rightSlot: (String, () -> Void)?,
+        centerSlot: (String, () -> Void)?,
+        leftSlot: (String, () -> Void)?
+    ) {
+        let strip = UIStackView()
+        strip.axis = .horizontal
+        strip.alignment = .center
+        strip.semanticContentAttribute = .forceRightToLeft
+        strip.translatesAutoresizingMaskIntoConstraints = false
+
+        func makeSlot(_ slot: (String, () -> Void)?, strong: Bool) -> UIButton {
+            let btn = ActionButton(title: slot?.0 ?? "", onTap: slot?.1 ?? {})
+            btn.setTitleColor(strong ? .white : UIColor(white: 0.85, alpha: 1), for: .normal)
+            btn.titleLabel?.font = strong ? .boldSystemFont(ofSize: 16) : .systemFont(ofSize: 15)
+            btn.titleLabel?.lineBreakMode = .byTruncatingTail
+            btn.isEnabled = slot != nil
+            return btn
+        }
+
+        func makeDivider() -> UIView {
+            let v = UIView()
+            v.backgroundColor = dividerColor
+            v.widthAnchor.constraint(equalToConstant: 1).isActive = true
+            v.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            return v
+        }
+
+        let rBtn = makeSlot(rightSlot, strong: false)
+        let cBtn = makeSlot(centerSlot, strong: true)
+        let lBtn = makeSlot(leftSlot, strong: false)
+
+        strip.addArrangedSubview(rBtn)
+        strip.addArrangedSubview(makeDivider())
+        strip.addArrangedSubview(cBtn)
+        strip.addArrangedSubview(makeDivider())
+        strip.addArrangedSubview(lBtn)
+
+        topBarStack.addArrangedSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.widthAnchor.constraint(equalTo: topBarScroll.widthAnchor, constant: -8),
+            strip.heightAnchor.constraint(equalToConstant: 34),
+            rBtn.widthAnchor.constraint(equalTo: cBtn.widthAnchor),
+            lBtn.widthAnchor.constraint(equalTo: cBtn.widthAnchor)
+        ])
     }
 
     private func addTopChip(_ title: String, bg: UIColor, handler: @escaping () -> Void) {

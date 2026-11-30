@@ -36,7 +36,68 @@ public enum AutoCorrector {
         "ما", "لا", "يا", "نعم", "طبعاً", "برنامج", "كيبورد", "تطبيق", "الإعدادات"
     ]
 
+    private struct RankedArabicWord {
+        let word: String
+        let norm: String
+        let rank: Int
+    }
+
+    private final class AutoCorrectorBundleToken {}
+
     private static let arabicWordSet: Set<String> = Set(arabicDictionary)
+
+    private static let corpusEntries: [RankedArabicWord] = {
+        var seen = Set<String>()
+        var list: [RankedArabicWord] = []
+        list.reserveCapacity(48000)
+
+        for (idx, w) in arabicDictionary.enumerated() {
+            let clean = w.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.count >= 2 && !clean.contains(" ") && seen.insert(clean).inserted {
+                list.append(RankedArabicWord(word: clean, norm: CountryRepository.normalizeArabic(clean), rank: idx))
+            }
+        }
+
+        let bundle = Bundle(for: AutoCorrectorBundleToken.self)
+        if let url = bundle.url(forResource: "arabic_words", withExtension: "txt")
+            ?? Bundle.main.url(forResource: "arabic_words", withExtension: "txt"),
+           let content = try? String(contentsOf: url, encoding: .utf8) {
+            var lineIdx = 0
+            for raw in content.split(whereSeparator: { $0.isNewline }) {
+                let clean = raw.trimmingCharacters(in: .whitespaces)
+                if clean.count >= 2 && !clean.contains(" ") && seen.insert(clean).inserted {
+                    let norm = CountryRepository.normalizeArabic(clean)
+                    if norm.count >= 2 {
+                        list.append(RankedArabicWord(word: clean, norm: norm, rank: 1000 + lineIdx))
+                    }
+                }
+                lineIdx += 1
+            }
+        }
+        return list
+    }()
+
+    private static let allArabicWordSet: Set<String> = {
+        Set(corpusEntries.map { $0.word })
+    }()
+
+    private static let arabicPrefixBuckets: [String: [RankedArabicWord]] = {
+        var map: [String: [RankedArabicWord]] = [:]
+        for entry in corpusEntries where entry.norm.count >= 2 {
+            let key = String(entry.norm.prefix(2))
+            map[key, default: []].append(entry)
+        }
+        return map
+    }()
+
+    private static let arabicFuzzyPool: [RankedArabicWord] = {
+        Array(corpusEntries.prefix(5500))
+    }()
+
+    public static func warmUp() {
+        _ = arabicPrefixBuckets.count
+        _ = allArabicWordSet.count
+    }
 
     private static let englishDirectFixes: [String: String] = [
         "teh": "the", "hte": "the", "adn": "and", "taht": "that", "wiht": "with",
@@ -235,34 +296,63 @@ public enum AutoCorrector {
         }.joined(separator: " ")
     }
 
+    private static func collectArabicPrefixMatches(
+        normPrefix: String,
+        excludeWord: String? = nil,
+        limit: Int = 4
+    ) -> [String] {
+        guard !normPrefix.isEmpty else { return [] }
+        let pool: [RankedArabicWord]
+        if normPrefix.count >= 2 {
+            pool = arabicPrefixBuckets[String(normPrefix.prefix(2))] ?? []
+        } else {
+            pool = Array(corpusEntries.prefix(250))
+        }
+        var out: [String] = []
+        var seenNorm = Set<String>()
+        if let ex = excludeWord {
+            seenNorm.insert(CountryRepository.normalizeArabic(ex))
+        }
+        for entry in pool where entry.norm.hasPrefix(normPrefix) && entry.word != excludeWord {
+            if seenNorm.insert(entry.norm).inserted {
+                out.append(entry.word)
+                if out.count >= limit { break }
+            }
+        }
+        return out
+    }
+
     private static func suggestArabic(_ word: String) -> AutoCorrectResult {
         if let direct = arabicDirectFixes[word], direct != word {
-            let extra = arabicDictionary.filter { $0.hasPrefix(word) && $0 != direct }.prefix(3)
+            let extra = collectArabicPrefixMatches(normPrefix: CountryRepository.normalizeArabic(word), excludeWord: direct, limit: 3)
             return AutoCorrectResult(replacement: direct, suggestions: [direct] + extra)
         }
-        if arabicWordSet.contains(word) {
-            let completions = arabicDictionary.filter { $0.hasPrefix(word) && $0 != word }.prefix(3)
+        let norm = CountryRepository.normalizeArabic(word)
+        if allArabicWordSet.contains(word) {
+            let completions = collectArabicPrefixMatches(normPrefix: norm, excludeWord: word, limit: 3)
             return AutoCorrectResult(replacement: nil, suggestions: [word] + completions)
         }
-        let norm = CountryRepository.normalizeArabic(word)
         if let normExact = arabicDictionary.first(where: { CountryRepository.normalizeArabic($0) == norm }), normExact != word {
             return AutoCorrectResult(replacement: normExact, suggestions: [normExact])
         }
-        let prefixes = Array(arabicDictionary.filter { CountryRepository.normalizeArabic($0).hasPrefix(norm) }.prefix(3))
+        let prefixes = collectArabicPrefixMatches(normPrefix: norm, limit: 4)
         var fuzzy: String? = nil
-        if word.count >= 3 {
+        if word.count >= 3 && prefixes.isEmpty {
             let maxDist = norm.count >= 5 ? 2 : 1
-            fuzzy = arabicDictionary
-                .map { ($0, editDistance(norm, CountryRepository.normalizeArabic($0))) }
-                .filter { $0.1 >= 1 && $0.1 <= maxDist && abs($0.0.count - word.count) <= 1 }
-                .sorted { $0.1 < $1.1 }
-                .first?.0
+            fuzzy = arabicFuzzyPool
+                .map { ($0, editDistance(norm, $0.norm)) }
+                .filter { $0.1 >= 1 && $0.1 <= maxDist && abs($0.0.word.count - word.count) <= 1 }
+                .sorted { lhs, rhs in
+                    if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+                    return lhs.0.rank < rhs.0.rank
+                }
+                .first?.0.word
         }
         let rep = prefixes.isEmpty ? fuzzy : nil
         var all: [String] = []
         if let r = rep { all.append(r) }
         for p in prefixes where !all.contains(p) { all.append(p) }
-        return AutoCorrectResult(replacement: rep, suggestions: Array(all.prefix(3)))
+        return AutoCorrectResult(replacement: rep, suggestions: Array(all.prefix(4)))
     }
 
     private static func suggestEnglish(_ word: String) -> AutoCorrectResult {
