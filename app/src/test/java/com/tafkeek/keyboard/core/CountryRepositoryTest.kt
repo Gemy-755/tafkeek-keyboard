@@ -79,5 +79,23 @@ class CountryRepositoryTest {
 
         val spaced = CountryRepository.formatFlagsSplitAndSolid("🇸🇦 🇯🇴")
         assertEquals("ا ل س ع و د ي ة الأردن", spaced?.formattedText)
+
+        // Turkmenistan + Bermuda (from user screenshot) and territory / UK subdivision flags
+        val tmBm = CountryRepository.formatFlagsSplitAndSolid("🇹🇲🇧🇲")
+        assertNotNull(tmBm)
+        assertEquals("ت ر ك م ا ن س ت ا ن برمودا", tmBm?.formattedText)
+
+        val bmTmWithMark = CountryRepository.formatFlagsSplitAndSolid("🇧🇲\u200F 🇹🇲")
+        assertNotNull(bmTmWithMark)
+        assertEquals("ب ر م و د ا تركمانستان", bmTmWithMark?.formattedText)
+
+        val ukFlags = CountryRepository.formatFlagsSplitAndSolid("🏴󠁧󠁢󠁥󠁮󠁧󠁿🏴󠁧󠁢󠁳󠁣󠁴󠁿")
+        assertNotNull(ukFlags)
+        assertEquals("إ ن ج ل ت ر ا اسكتلندا", ukFlags?.formattedText)
+
+        assertTrue(CountryRepository.allCountries.size >= 255)
+        val flags = CountryRepository.allCountries.map { it.flag }
+        assertEquals("Flag emojis must be unique", flags.size, flags.distinct().size)
+        assertTrue(CountryRepository.trailingFlagsLength("نص 🇹🇲 🇧🇲") > 0)
     }
 }

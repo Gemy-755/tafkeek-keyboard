@@ -109,32 +109,6 @@ class TafkeekInputMethodService : InputMethodService() {
         if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
             rebuildClipboardPanel()
         }
-        if (prefs.mode == KeyboardMode.SPLIT) {
-            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
-            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val patterns = SplitPatternMode.values()
-            patterns.forEachIndexed { idx, sp ->
-                val targetRow = if (idx < 2) splitRow1 else splitRow2
-                targetRow.addView(
-                    panelChoiceButton(
-                        sp.labelAr,
-                        prefs.splitPatternMode == sp,
-                        "#0D9488"
-                    ) {
-                        vibrateKey()
-                        prefs.splitPatternMode = sp
-                        resetSplitPhraseState(baselineFromCursor = true)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    },
-                    equalWeightParams()
-                )
-            }
-            settingsPanelContainer.addView(splitRow1, panelRowParams())
-            settingsPanelContainer.addView(splitRow2, panelRowParams())
-        }
-
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = true)
         }
@@ -423,32 +397,6 @@ class TafkeekInputMethodService : InputMethodService() {
         isFlagsTextSearchOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         syncSystemClipboardToHistory()
-        if (prefs.mode == KeyboardMode.SPLIT) {
-            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
-            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val patterns = SplitPatternMode.values()
-            patterns.forEachIndexed { idx, sp ->
-                val targetRow = if (idx < 2) splitRow1 else splitRow2
-                targetRow.addView(
-                    panelChoiceButton(
-                        sp.labelAr,
-                        prefs.splitPatternMode == sp,
-                        "#0D9488"
-                    ) {
-                        vibrateKey()
-                        prefs.splitPatternMode = sp
-                        resetSplitPhraseState(baselineFromCursor = true)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    },
-                    equalWeightParams()
-                )
-            }
-            settingsPanelContainer.addView(splitRow1, panelRowParams())
-            settingsPanelContainer.addView(splitRow2, panelRowParams())
-        }
-
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
         } else if (prefs.mode == KeyboardMode.FLAGS) {
@@ -460,6 +408,19 @@ class TafkeekInputMethodService : InputMethodService() {
             rebuildSettingsPanel()
             renderBodyVisibility()
             updateTopBarAndSuggestions()
+        }
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        syncSystemClipboardToHistory()
+        if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
+            rebuildClipboardPanel()
+        }
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            refreshUnscrambleFromClipboard(force = false)
+        } else if (prefs.mode == KeyboardMode.FLAGS) {
+            refreshFlagsFromClipboard()
         }
     }
 
@@ -676,33 +637,7 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             row.addView(previewView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-            if (prefs.mode == KeyboardMode.SPLIT) {
-            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
-            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val patterns = SplitPatternMode.values()
-            patterns.forEachIndexed { idx, sp ->
-                val targetRow = if (idx < 2) splitRow1 else splitRow2
-                targetRow.addView(
-                    panelChoiceButton(
-                        sp.labelAr,
-                        prefs.splitPatternMode == sp,
-                        "#0D9488"
-                    ) {
-                        vibrateKey()
-                        prefs.splitPatternMode = sp
-                        resetSplitPhraseState(baselineFromCursor = true)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    },
-                    equalWeightParams()
-                )
-            }
-            settingsPanelContainer.addView(splitRow1, panelRowParams())
-            settingsPanelContainer.addView(splitRow2, panelRowParams())
-        }
-
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+            if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
                 row.addView(
                     panelChoiceButton("🧩", true, "#059669") {
                         vibrateKey()
@@ -2630,17 +2565,19 @@ class TafkeekInputMethodService : InputMethodService() {
                         updateTopBarAndSuggestions()
                     })
                 } else {
-                    val before = currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty()
-                    val inlineFlags = CountryRepository.extractFlagEmojis(before)
-                    val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(before, prefs.wordSpacingMode) else null
-                    if (inlineRes != null && inlineFlags.size >= 2) {
+                    val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+                    val trailingSpanLen = CountryRepository.trailingFlagsLength(before)
+                    val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
+                    val inlineFlags = if (trailingText.isNotEmpty()) CountryRepository.extractFlagEmojis(trailingText) else emptyList()
+                    val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
+                    if (inlineRes != null && inlineRes.countries.isNotEmpty()) {
                         val flagSeq = inlineFlags.joinToString("")
                         contextBarContent.addView(createActionChip("🏳️ حوّل لـ ${inlineRes.formattedText}", "#0F766E") {
                             vibrateKey()
                             val ic = currentInputConnection
-                            if (ic != null && before.endsWith(flagSeq)) {
+                            if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
                                 withInternalEdit {
-                                    ic.deleteSurroundingText(flagSeq.length, 0)
+                                    ic.deleteSurroundingText(trailingSpanLen, 0)
                                     ic.commitText(inlineRes.formattedText, 1)
                                 }
                                 lastFlagsUndo = inlineRes.formattedText
@@ -2651,7 +2588,7 @@ class TafkeekInputMethodService : InputMethodService() {
                     }
 
                     val clipRes = clipboardFlagsSolution
-                    if (clipRes != null && clipRes.countries.size >= 2) {
+                    if (clipRes != null && clipRes.countries.isNotEmpty()) {
                         val icons = clipRes.countries.joinToString("") { it.flag }
                         contextBarContent.addView(createActionChip("📋 $icons ← ${clipRes.formattedText}", "#059669") {
                             vibrateKey()
@@ -2973,12 +2910,12 @@ class TafkeekInputMethodService : InputMethodService() {
                 vibrateKey()
                 refreshFlagsFromClipboard()
                 val res = clipboardFlagsSolution
-                if (res != null && res.countries.size >= 2) {
+                if (res != null && res.countries.isNotEmpty()) {
                     withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
                     lastFlagsUndo = res.formattedText
                     statusMessage = "🏳️ ${res.formattedText}"
                 } else {
-                    statusMessage = "انسخ علمين مثل 🇪🇬🇱🇧 أولاً"
+                    statusMessage = "انسخ علمين مثل 🇹🇲🇧🇲 أو 🇪🇬🇱🇧 أولاً"
                 }
                 updateTopBarAndSuggestions()
             },

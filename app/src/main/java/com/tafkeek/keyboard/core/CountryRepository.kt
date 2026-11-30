@@ -132,7 +132,7 @@ object CountryRepository {
         CountryEntry("ألمانيا", "برلين", "Germany", "Berlin", "DEU", "🇩🇪"),
         CountryEntry("إيطاليا", "روما", "Italy", "Rome", "ITA", "🇮🇹"),
         CountryEntry("إسبانيا", "مدريد", "Spain", "Madrid", "ESP", "🇪🇸"),
-        CountryEntry("بريطانيا", "لندن", "United Kingdom", "London", "GBR", "🇬🇧", listOf("المملكة المتحدة", "إنجلترا", "انجلترا"), listOf("UK", "Britain", "England")),
+        CountryEntry("بريطانيا", "لندن", "United Kingdom", "London", "GBR", "🇬🇧", listOf("المملكة المتحدة"), listOf("UK", "Britain")),
         CountryEntry("البرتغال", "لشبونة", "Portugal", "Lisbon", "PRT", "🇵🇹"),
         CountryEntry("هولندا", "أمستردام", "Netherlands", "Amsterdam", "NLD", "🇳🇱", listOf("الأراضي المنخفضة"), listOf("Holland")),
         CountryEntry("بلجيكا", "بروكسل", "Belgium", "Brussels", "BEL", "🇧🇪"),
@@ -273,7 +273,74 @@ object CountryRepository {
         CountryEntry("بالاو", "نغيرولمود", "Palau", "Ngerulmud", "PLW", "🇵🇼"),
         CountryEntry("ناورو", "يارين", "Nauru", "Yaren", "NRU", "🇳🇷"),
         CountryEntry("توفالو", "فونافوتي", "Tuvalu", "Funafuti", "TUV", "🇹🇻"),
-        CountryEntry("جزر مارشال", "ماجورو", "Marshall Islands", "Majuro", "MHL", "🇲🇭")
+        CountryEntry("جزر مارشال", "ماجورو", "Marshall Islands", "Majuro", "MHL", "🇲🇭"),
+
+        // --- بقية الدول والأقاليم والجزر والاتحادات (تغطية شاملة لكل الأعلام) ---
+        CountryEntry("برمودا", "هاميلتون", "Bermuda", "Hamilton", "BMU", "🇧🇲"),
+        CountryEntry("بورتوريكو", "سان خوان", "Puerto Rico", "San Juan", "PRI", "🇵🇷"),
+        CountryEntry("هونغ كونغ", "هونغ كونغ", "Hong Kong", "Hong Kong", "HKG", "🇭🇰", listOf("هونج كونج")),
+        CountryEntry("ماكاو", "ماكاو", "Macau", "Macau", "MAC", "🇲🇴"),
+        CountryEntry("غرينلاند", "نوك", "Greenland", "Nuuk", "GRL", "🇬🇱", listOf("جرينلاند")),
+        CountryEntry("جزر فارو", "تورشافن", "Faroe Islands", "Torshavn", "FRO", "🇫🇴"),
+        CountryEntry("جبل طارق", "جبل طارق", "Gibraltar", "Gibraltar", "GIB", "🇬🇮"),
+        CountryEntry("جزيرة مان", "دوغلاس", "Isle of Man", "Douglas", "IMN", "🇮🇲"),
+        CountryEntry("جيرزي", "سانت هيليير", "Jersey", "Saint Helier", "JEY", "🇯🇪", listOf("جيرسي")),
+        CountryEntry("غيرنزي", "سانت بيتر بورت", "Guernsey", "Saint Peter Port", "GGY", "🇬🇬", listOf("جيرنزي")),
+        CountryEntry("جزر أولاند", "ماريهامن", "Aland Islands", "Mariehamn", "ALA", "🇦🇽", listOf("آلاند", "أولاند")),
+        CountryEntry("الصحراء الغربية", "العيون", "Western Sahara", "Laayoune", "ESH", "🇪🇭"),
+        CountryEntry("القارة القطبية الجنوبية", "ماكموردو", "Antarctica", "McMurdo", "ATA", "🇦🇶", listOf("أنتاركتيكا")),
+        CountryEntry("أروبا", "أورانجيستاد", "Aruba", "Oranjestad", "ABW", "🇦🇼"),
+        CountryEntry("كوراساو", "ويلمستاد", "Curacao", "Willemstad", "CUW", "🇨🇼"),
+        CountryEntry("سينت مارتن", "فيليبسبورغ", "Sint Maarten", "Philipsburg", "SXM", "🇸🇽"),
+        CountryEntry("الجزر الكاريبية الهولندية", "كراليندايك", "Caribbean Netherlands", "Kralendijk", "BES", "🇧🇶", listOf("بونير")),
+        CountryEntry("جزر كايمان", "جورج تاون", "Cayman Islands", "George Town", "CYM", "🇰🇾"),
+        CountryEntry("جزر توركس وكايكوس", "كوكبرن تاون", "Turks and Caicos Islands", "Cockburn Town", "TCA", "🇹🇨"),
+        CountryEntry("جزر العذراء البريطانية", "رود تاون", "British Virgin Islands", "Road Town", "VGB", "🇻🇬"),
+        CountryEntry("جزر العذراء الأمريكية", "شارلوت أمالي", "U.S. Virgin Islands", "Charlotte Amalie", "VIR", "🇻🇮"),
+        CountryEntry("أنغيلا", "ذا فالي", "Anguilla", "The Valley", "AIA", "🇦🇮"),
+        CountryEntry("مونتسرات", "بليموث", "Montserrat", "Plymouth", "MSR", "🇲🇸"),
+        CountryEntry("غوادلوب", "باس تير", "Guadeloupe", "Basse-Terre", "GLP", "🇬🇵"),
+        CountryEntry("مارتينيك", "فور دو فرانس", "Martinique", "Fort-de-France", "MTQ", "🇲🇶"),
+        CountryEntry("غويانا الفرنسية", "كايين", "French Guiana", "Cayenne", "GUF", "🇬🇫"),
+        CountryEntry("لا ريونيون", "سان دوني", "Reunion", "Saint-Denis", "REU", "🇷🇪", listOf("ريونيون")),
+        CountryEntry("مايوت", "مامودزو", "Mayotte", "Mamoudzou", "MYT", "🇾🇹"),
+        CountryEntry("سان بارتيليمي", "غوستافيا", "Saint Barthelemy", "Gustavia", "BLM", "🇧🇱"),
+        CountryEntry("سان مارتن الفرنسية", "ماريغو", "Saint Martin", "Marigot", "MAF", "🇲🇫", listOf("سان مارتن")),
+        CountryEntry("سان بيير وميكلون", "سان بيير", "Saint Pierre and Miquelon", "Saint-Pierre", "SPM", "🇵🇲"),
+        CountryEntry("كاليدونيا الجديدة", "نوميا", "New Caledonia", "Noumea", "NCL", "🇳🇨"),
+        CountryEntry("بولينيزيا الفرنسية", "بابيتي", "French Polynesia", "Papeete", "PYF", "🇵🇫"),
+        CountryEntry("واليس وفوتونا", "ماتا أوتو", "Wallis and Futuna", "Mata-Utu", "WLF", "🇼🇫"),
+        CountryEntry("غوام", "هاغاتنيا", "Guam", "Hagatna", "GUM", "🇬🇺"),
+        CountryEntry("ساموا الأمريكية", "باغو باغو", "American Samoa", "Pago Pago", "ASM", "🇦🇸"),
+        CountryEntry("جزر ماريانا الشمالية", "سايبان", "Northern Mariana Islands", "Saipan", "MNP", "🇲🇵"),
+        CountryEntry("جزر الولايات المتحدة النائية", "جزيرة ويك", "U.S. Outlying Islands", "Wake Island", "UMI", "🇺🇲"),
+        CountryEntry("جزر كوك", "أفاروا", "Cook Islands", "Avarua", "COK", "🇨🇰"),
+        CountryEntry("نييوي", "ألوفي", "Niue", "Alofi", "NIU", "🇳🇺", listOf("نيوي")),
+        CountryEntry("توكيلاو", "فاكاوفو", "Tokelau", "Fakaofo", "TKL", "🇹🇰"),
+        CountryEntry("جزر فوكلاند", "ستانلي", "Falkland Islands", "Stanley", "FLK", "🇫🇰", listOf("المالفيناس")),
+        CountryEntry("جورجيا الجنوبية", "كينغ إدوارد بوينت", "South Georgia", "King Edward Point", "SGS", "🇬🇸"),
+        CountryEntry("سانت هيلينا", "جيمستاون", "Saint Helena", "Jamestown", "SHN", "🇸🇭"),
+        CountryEntry("جزيرة أسينشين", "جورج تاون", "Ascension Island", "Georgetown", "ASC", "🇦🇨", listOf("أسينشين")),
+        CountryEntry("تريستان دا كونا", "إدنبرة ذات البحار السبعة", "Tristan da Cunha", "Edinburgh of the Seven Seas", "TAA", "🇹🇦"),
+        CountryEntry("إقليم المحيط الهندي البريطاني", "دييغو غارسيا", "British Indian Ocean Territory", "Diego Garcia", "IOT", "🇮🇴"),
+        CountryEntry("دييغو غارسيا", "دييغو غارسيا", "Diego Garcia", "Diego Garcia", "DGA", "🇩🇬"),
+        CountryEntry("جزر بيتكيرن", "آدمزتاون", "Pitcairn Islands", "Adamstown", "PCN", "🇵🇳"),
+        CountryEntry("جزيرة نورفولك", "كينغستون", "Norfolk Island", "Kingston", "NFK", "🇳🇫"),
+        CountryEntry("جزيرة عيد الميلاد", "فلاينج فيش كوف", "Christmas Island", "Flying Fish Cove", "CXR", "🇨🇽", listOf("جزيرة الكريسماس")),
+        CountryEntry("جزر كوكوس", "ويست آيلاند", "Cocos Islands", "West Island", "CCK", "🇨🇨", listOf("جزر كيلينغ")),
+        CountryEntry("الأقاليم الجنوبية الفرنسية", "بورت أو فرانسيه", "French Southern Territories", "Port-aux-Francais", "ATF", "🇹🇫"),
+        CountryEntry("جزيرة بوفيه", "بوفيه", "Bouvet Island", "Bouvet", "BVT", "🇧🇻"),
+        CountryEntry("جزيرة هيرد وجزر ماكدونالد", "هيرد", "Heard and McDonald Islands", "Atlas Cove", "HMD", "🇭🇲"),
+        CountryEntry("سفالبارد ويان ماين", "لونغييربين", "Svalbard and Jan Mayen", "Longyearbyen", "SJM", "🇸🇯", listOf("سفالبارد")),
+        CountryEntry("جزيرة كليبرتون", "كليبرتون", "Clipperton Island", "Clipperton", "CPT", "🇨🇵"),
+        CountryEntry("جزر الكناري", "لاس بالماس", "Canary Islands", "Las Palmas", "ICC", "🇮🇨"),
+        CountryEntry("سبتة ومليلية", "سبتة", "Ceuta and Melilla", "Ceuta", "EAA", "🇪🇦"),
+        CountryEntry("الاتحاد الأوروبي", "بروكسل", "European Union", "Brussels", "EUE", "🇪🇺"),
+        CountryEntry("الأمم المتحدة", "نيويورك", "United Nations", "New York", "UNO", "🇺🇳"),
+        CountryEntry("إسرائيل", "القدس", "Israel", "Jerusalem", "ISR", "🇮🇱"),
+        CountryEntry("إنجلترا", "لندن", "England", "London", "ENG", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", listOf("انجلترا", "انكلترا")),
+        CountryEntry("اسكتلندا", "إدنبرة", "Scotland", "Edinburgh", "SCO", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", listOf("إسكتلندا")),
+        CountryEntry("ويلز", "كارديف", "Wales", "Cardiff", "WLS", "🏴󠁧󠁢󠁷󠁬󠁳󠁿")
     )
 
     private val indexed: List<IndexedEntry> by lazy {
@@ -365,13 +432,59 @@ object CountryRepository {
     }
 
     private val flagToCountry: Map<String, CountryEntry> by lazy {
-        allCountries.associateBy { it.flag }
+        allCountries.associateBy { normalizeFlagKey(it.flag) }
     }
 
-    fun findByFlagEmoji(flag: String): CountryEntry? = flagToCountry[flag.trim()]
+    private fun normalizeFlagKey(flag: String): String {
+        val sb = StringBuilder(flag.length)
+        var offset = 0
+        while (offset < flag.length) {
+            val cp = Character.codePointAt(flag, offset)
+            if (cp != 0xFE0F && cp != 0xFE0E && cp != 0x200E && cp != 0x200F && cp != 0x200D) {
+                sb.appendCodePoint(cp)
+            }
+            offset += Character.charCount(cp)
+        }
+        return sb.toString().trim()
+    }
+
+    fun findByFlagEmoji(flag: String): CountryEntry? {
+        val key = normalizeFlagKey(flag)
+        flagToCountry[key]?.let { return it }
+
+        // Dynamic fallback for any valid 2-letter Regional Indicator flag emoji
+        val cps = mutableListOf<Int>()
+        var offset = 0
+        while (offset < key.length) {
+            val cp = Character.codePointAt(key, offset)
+            cps.add(cp)
+            offset += Character.charCount(cp)
+        }
+        if (cps.size == 2 && cps[0] in 0x1F1E6..0x1F1FF && cps[1] in 0x1F1E6..0x1F1FF) {
+            val iso2 = buildString {
+                append(('A'.code + cps[0] - 0x1F1E6).toChar())
+                append(('A'.code + cps[1] - 0x1F1E6).toChar())
+            }
+            val locale = java.util.Locale("", iso2)
+            val arName = locale.getDisplayCountry(java.util.Locale("ar")).trim()
+            val enName = locale.getDisplayCountry(java.util.Locale.ENGLISH).trim()
+            if (arName.isNotEmpty() && arName != iso2) {
+                return CountryEntry(
+                    nameAr = arName,
+                    capitalAr = arName,
+                    nameEn = enName.ifEmpty { iso2 },
+                    capitalEn = enName.ifEmpty { iso2 },
+                    iso3 = iso2,
+                    flag = key
+                )
+            }
+        }
+        return null
+    }
 
     /**
-     * Extracts all Unicode Regional Indicator flag emojis (e.g. "🇪🇬🇱🇧" -> ["🇪🇬", "🇱🇧"]).
+     * Extracts all Unicode Regional Indicator flag emojis (e.g. "🇪🇬🇱🇧" -> ["🇪🇬", "🇱🇧"])
+     * and RGI subdivision flags (e.g. "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁷󠁬󠁳󠁿").
      */
     fun extractFlagEmojis(text: String): List<String> {
         if (text.isEmpty()) return emptyList()
@@ -379,22 +492,113 @@ object CountryRepository {
         var offset = 0
         while (offset < text.length) {
             val cp = Character.codePointAt(text, offset)
-            cps.add(cp)
+            if (cp != 0xFE0F && cp != 0xFE0E && cp != 0x200E && cp != 0x200F) {
+                cps.add(cp)
+            }
             offset += Character.charCount(cp)
         }
         val flags = mutableListOf<String>()
         var i = 0
-        while (i + 1 < cps.size) {
+        while (i < cps.size) {
             val a = cps[i]
-            val b = cps[i + 1]
-            if (a in 0x1F1E6..0x1F1FF && b in 0x1F1E6..0x1F1FF) {
-                flags.add(String(Character.toChars(a)) + String(Character.toChars(b)))
+            if (a == 0x1F3F4 && i + 1 < cps.size && cps[i + 1] in 0xE0020..0xE007E) {
+                var j = i + 1
+                while (j < cps.size && cps[j] in 0xE0020..0xE007E) {
+                    j++
+                }
+                if (j < cps.size && cps[j] == 0xE007F) {
+                    val sb = StringBuilder()
+                    for (k in i..j) sb.appendCodePoint(cps[k])
+                    flags.add(sb.toString())
+                    i = j + 1
+                    continue
+                }
+            }
+            if (i + 1 < cps.size && a in 0x1F1E6..0x1F1FF && cps[i + 1] in 0x1F1E6..0x1F1FF) {
+                flags.add(String(Character.toChars(a)) + String(Character.toChars(cps[i + 1])))
                 i += 2
             } else {
                 i++
             }
         }
         return flags
+    }
+
+    /**
+     * Returns the character length of the trailing flag sequence at the end of [text]
+     * (including any spaces, variation selectors, or directional marks between the trailing flags).
+     */
+    fun trailingFlagsLength(text: String): Int {
+        if (text.isEmpty()) return 0
+        var end = text.length
+        while (end > 0) {
+            val cp = Character.codePointBefore(text, end)
+            if (Character.isWhitespace(cp) || cp == 0xFE0F || cp == 0xFE0E || cp == 0x200E || cp == 0x200F) {
+                end -= Character.charCount(cp)
+            } else {
+                break
+            }
+        }
+        var cursor = end
+        var flagCount = 0
+        while (cursor > 0) {
+            val cp = Character.codePointBefore(text, cursor)
+            val cpLen = Character.charCount(cp)
+            if (cp == 0xFE0F || cp == 0xFE0E || cp == 0x200E || cp == 0x200F) {
+                cursor -= cpLen
+                continue
+            }
+            if (cp == 0xE007F) {
+                var pos = cursor - cpLen
+                while (pos > 0) {
+                    val c = Character.codePointBefore(text, pos)
+                    val len = Character.charCount(c)
+                    pos -= len
+                    if (c == 0x1F3F4) {
+                        cursor = pos
+                        flagCount++
+                        break
+                    } else if (c !in 0xE0020..0xE007E) {
+                        return if (flagCount > 0) text.length - cursor else 0
+                    }
+                }
+                continue
+            }
+            if (cp in 0x1F1E6..0x1F1FF && cursor - cpLen > 0) {
+                val prevEnd = cursor - cpLen
+                val prev = Character.codePointBefore(text, prevEnd)
+                if (prev in 0x1F1E6..0x1F1FF) {
+                    cursor = prevEnd - Character.charCount(prev)
+                    flagCount++
+                    continue
+                }
+            }
+            if (flagCount > 0 && Character.isWhitespace(cp) && cp != '\n'.code) {
+                // Consume space only if another flag sits immediately before it
+                var probe = cursor - cpLen
+                while (probe > 0) {
+                    val pcp = Character.codePointBefore(text, probe)
+                    if (Character.isWhitespace(pcp) && pcp != '\n'.code || pcp == 0xFE0F || pcp == 0x200E || pcp == 0x200F) {
+                        probe -= Character.charCount(pcp)
+                    } else {
+                        break
+                    }
+                }
+                val hasAnotherFlag = if (probe > 0) {
+                    val a = Character.codePointBefore(text, probe)
+                    if (a == 0xE007F) true
+                    else if (a in 0x1F1E6..0x1F1FF && probe - Character.charCount(a) > 0) {
+                        Character.codePointBefore(text, probe - Character.charCount(a)) in 0x1F1E6..0x1F1FF
+                    } else false
+                } else false
+                if (hasAnotherFlag) {
+                    cursor = probe
+                    continue
+                }
+            }
+            break
+        }
+        return if (flagCount > 0) text.length - cursor else 0
     }
 
     /**
