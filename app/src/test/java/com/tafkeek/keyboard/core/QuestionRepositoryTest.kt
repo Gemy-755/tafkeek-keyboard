@@ -49,12 +49,66 @@ class QuestionRepositoryTest {
         val unknown = QuestionRepository.solve("من اللاعب الذي سجل 99 هدفاً في القمر عام 2099")
         assertTrue(unknown.isEmpty())
 
-        // Online search parser checks
+        // Online search parser checks (Bing, DuckDuckGo Lite, Wikipedia)
         val sampleWikiJson = """
             {"query":{"pages":{"1":{"index":1,"title":"ويليام هارفي","extract":"ويليام هارفي طبيب إنجليزي وصف الدورة الدموية الكبرى."}}}}
         """.trimIndent()
         val parsed = OnlineQuestionSearch.parseWikipediaJson(sampleWikiJson, "من هو مكتشف الدورة الدموية الكبرى؟")
         assertEquals("ويليام هارفي", parsed.firstOrNull()?.answer)
+
+        val eiffelWikiJson = """
+            {"query":{"pages":{"1":{"index":1,"title":"برج إيفل","extract":"برج إيفل هو برج حديدي يقع في باريس، ويبلغ ارتفاعه 330 متراً شاملاً الهوائي، وتم بناؤه عام 1889 ليكون مدخلاً للمعرض الدولي."}}}}
+        """.trimIndent()
+        val eiffelWikiAns = OnlineQuestionSearch.parseWikipediaJson(eiffelWikiJson, "ما هو طول برج ايفيل")
+        assertEquals("330 متراً", eiffelWikiAns.firstOrNull()?.answer)
+        assertTrue(eiffelWikiAns.none { it.answer == "برج إيفل" })
+
+        val eiffelBingHtml = """
+            <ul>
+              <li class="b_algo">
+                <h2><a href="https://example.com">كم طول برج إيفل - موضوع</a></h2>
+                <div class="b_caption"><p>يبلغ ارتفاع برج إيفل 324 متراً شاملاً الهوائيّ الموجود في الأعلى، ومن دون الهوائيّ يصل إلى 300 متر.</p></div>
+              </li>
+            </ul>
+        """.trimIndent()
+        val eiffelBing = OnlineQuestionSearch.parseBingHtml(eiffelBingHtml, "ما هو طول برج ايفيل")
+        assertEquals("324 متراً", eiffelBing.firstOrNull()?.answer)
+        assertTrue(eiffelBing.none { it.answer == "برج إيفل" })
+
+        val suezBingHtml = """
+            <ul>
+              <li class="b_algo">
+                <h2><a href="#">قناة السويس - ويكيبيديا</a></h2>
+                <div class="b_caption"><p>يبلغ طول القناة 193.3 كم وتصل بين البحرين.</p></div>
+              </li>
+              <li class="b_algo">
+                <h2><a href="#">تاريخ قناة السويس</a></h2>
+                <div class="b_caption"><p>ومنذ افتتاحها في 17 نوفمبر 1869 مرت القناة بمراحل تاريخية.</p></div>
+              </li>
+            </ul>
+        """.trimIndent()
+        val suezBing = OnlineQuestionSearch.parseBingHtml(suezBingHtml, "متى تم افتتاح قناة السويس")
+        assertEquals("17 نوفمبر 1869", suezBing.firstOrNull()?.answer)
+
+        val edisonBingHtml = """
+            <ul>
+              <li class="b_algo">
+                <h2><a href="#">توماس إديسون - ويكيبيديا</a></h2>
+                <div class="b_caption"><p>توماس ألفا إديسون هو مخترع ورجل أعمال أمريكي اخترع المصباح الكهربائي العملي.</p></div>
+              </li>
+            </ul>
+        """.trimIndent()
+        val edisonBing = OnlineQuestionSearch.parseBingHtml(edisonBingHtml, "من هو مخترع المصباح الكهربائي")
+        assertEquals("توماس إديسون", edisonBing.firstOrNull()?.answer)
+
+        val ddgHtml = """
+            <table>
+              <tr><td><a class="result-link" href="#">كم عدد أسنان الإنسان - موضوع</a></td></tr>
+              <tr><td class="result-snippet">يحتوي فم الإنسان البالغ على 32 سناً دائماً بما فيها أسنان العقل.</td></tr>
+            </table>
+        """.trimIndent()
+        val ddgAns = OnlineQuestionSearch.parseDuckDuckGoLiteHtml(ddgHtml, "كم عدد اسنان الانسان البالغ")
+        assertEquals("32 سناً", ddgAns.firstOrNull()?.answer)
     }
 
     @Test
