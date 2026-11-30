@@ -32,8 +32,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.tafkeek.keyboard.MainActivity
 import com.tafkeek.keyboard.core.AutoCorrector
+import com.tafkeek.keyboard.core.CountryEntry
 import com.tafkeek.keyboard.core.CountryMatch
 import com.tafkeek.keyboard.core.CountryRepository
+import com.tafkeek.keyboard.core.FlagFormatResult
 import com.tafkeek.keyboard.core.GameCategory
 import com.tafkeek.keyboard.core.KeyboardMode
 import com.tafkeek.keyboard.core.KeyboardPrefs
@@ -41,6 +43,8 @@ import com.tafkeek.keyboard.core.KeyboardSize
 import com.tafkeek.keyboard.core.KeyboardTheme
 import com.tafkeek.keyboard.core.MathEvalResult
 import com.tafkeek.keyboard.core.MathEvaluator
+import com.tafkeek.keyboard.core.NumberTransformMode
+import com.tafkeek.keyboard.core.NumberTransformer
 import com.tafkeek.keyboard.core.TextSplitter
 import com.tafkeek.keyboard.core.UnscrambleSolution
 import com.tafkeek.keyboard.core.UnscrambleWordCountFilter
@@ -78,6 +82,7 @@ class TafkeekInputMethodService : InputMethodService() {
     private var clipboardPasteAsSplit: Boolean = false
     private var isSentenceBufferOpen: Boolean = false
     private var isGameCommandOpen: Boolean = false
+    private var isFlagsTextSearchOpen: Boolean = false
     private var isInternalEdit: Boolean = false
 
     private val sentenceBuffer = StringBuilder()
@@ -86,8 +91,15 @@ class TafkeekInputMethodService : InputMethodService() {
     private val normalComposingBuffer = StringBuilder()
     private val gameLetterBuffer = StringBuilder()
     private val unscrambleBuffer = StringBuilder()
+    private val flagSearchBuffer = StringBuilder()
+    private val flagSelectedCountries = mutableListOf<CountryEntry>()
+    private val numberRawBuffer = StringBuilder()
+    private var lastFormattedNumber: String = ""
+    private var lastNumberUndo: Pair<String, String>? = null
     private var clipboardAutoSolutions: List<UnscrambleSolution> = emptyList()
     private var lastAutoSolvedClipboardText: String? = null
+    private var clipboardFlagsSolution: FlagFormatResult? = null
+    private var lastFlagsUndo: String? = null
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         syncSystemClipboardToHistory()
@@ -96,6 +108,9 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = true)
+        }
+        if (prefs.mode == KeyboardMode.FLAGS) {
+            refreshFlagsFromClipboard()
         }
     }
 
@@ -362,16 +377,25 @@ class TafkeekInputMethodService : InputMethodService() {
         normalComposingBuffer.clear()
         gameLetterBuffer.clear()
         unscrambleBuffer.clear()
+        flagSearchBuffer.clear()
+        flagSelectedCountries.clear()
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
+        lastNumberUndo = null
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
+        lastFlagsUndo = null
         statusMessage = ""
         isSettingsPanelOpen = false
         isClipboardPanelOpen = false
+        isFlagsTextSearchOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         syncSystemClipboardToHistory()
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
+        } else if (prefs.mode == KeyboardMode.FLAGS) {
+            refreshFlagsFromClipboard()
         }
         if (::keysContainer.isInitialized) {
             applyThemeChrome()
@@ -392,10 +416,15 @@ class TafkeekInputMethodService : InputMethodService() {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (isInternalEdit) return
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+            numberRawBuffer.clear()
+            lastFormattedNumber = ""
+        }
         val hasActiveBuffer = capitalComposingBuffer.isNotEmpty() ||
             normalComposingBuffer.isNotEmpty() ||
             gameLetterBuffer.isNotEmpty() ||
-            unscrambleBuffer.isNotEmpty()
+            unscrambleBuffer.isNotEmpty() ||
+            flagSearchBuffer.isNotEmpty()
         if (hasActiveBuffer) {
             val atComposingEnd = candidatesStart >= 0 &&
                 newSelStart == candidatesEnd &&
@@ -614,6 +643,25 @@ class TafkeekInputMethodService : InputMethodService() {
                 )
             }
 
+            val flagRes = CountryRepository.formatFlagsSplitAndSolid(clipItem, prefs.wordSpacingMode)
+            if (flagRes != null && CountryRepository.extractFlagEmojis(clipItem).size >= 2) {
+                row.addView(
+                    panelChoiceButton("🏳️", true, "#0F766E") {
+                        vibrateKey()
+                        detachComposingBuffersAtCursor()
+                        withInternalEdit { currentInputConnection?.commitText(flagRes.formattedText, 1) }
+                        lastFlagsUndo = flagRes.formattedText
+                        statusMessage = "🏳️ ${flagRes.formattedText}"
+                        isClipboardPanelOpen = false
+                        renderBodyVisibility()
+                        updateTopBarAndSuggestions()
+                    }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(dp(4), 0, 0, 0)
+                    }
+                )
+            }
+
             row.addView(
                 panelChoiceButton("✕", false, "#475569") {
                     vibrateKey()
@@ -635,11 +683,18 @@ class TafkeekInputMethodService : InputMethodService() {
         isSentenceBufferOpen = false
         isGameCommandOpen = false
         isClipboardPanelOpen = false
+        isFlagsTextSearchOpen = false
         sentenceBuffer.clear()
         gameCommandBuffer.clear()
+        flagSearchBuffer.clear()
+        flagSelectedCountries.clear()
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
+        lastNumberUndo = null
+        lastFlagsUndo = null
         statusMessage = ""
         prefs.mode = newMode
         if (newMode == KeyboardMode.CALCULATOR) {
@@ -647,10 +702,16 @@ class TafkeekInputMethodService : InputMethodService() {
             isSettingsPanelOpen = false
             rebuildKeys()
             renderBodyVisibility()
+        } else if (newMode == KeyboardMode.FLAGS) {
+            refreshFlagsFromClipboard()
+            isSettingsPanelOpen = false
+            rebuildKeys()
+            renderBodyVisibility()
         } else {
             if (newMode == KeyboardMode.UNSCRAMBLE) {
                 refreshUnscrambleFromClipboard(force = false)
             }
+            rebuildKeys()
             rebuildSettingsPanel()
         }
         updateTopBarAndSuggestions()
@@ -700,6 +761,12 @@ class TafkeekInputMethodService : InputMethodService() {
         modeRow2.addView(
             panelChoiceButton("🧩 مبعثرة", prefs.mode == KeyboardMode.UNSCRAMBLE, "#059669") {
                 switchMode(KeyboardMode.UNSCRAMBLE)
+            },
+            equalWeightParams()
+        )
+        modeRow2.addView(
+            panelChoiceButton("🏳️ أعلام", prefs.mode == KeyboardMode.FLAGS, "#0F766E") {
+                switchMode(KeyboardMode.FLAGS)
             },
             equalWeightParams()
         )
@@ -1081,6 +1148,20 @@ class TafkeekInputMethodService : InputMethodService() {
                     statusMessage = "لم أجد حلاً لـ: $spoken"
                 }
             }
+            KeyboardMode.FLAGS -> {
+                val res = CountryRepository.formatFlagsSplitAndSolid(spoken, prefs.wordSpacingMode)
+                if (res != null) {
+                    flagSelectedCountries.clear()
+                    flagSearchBuffer.clear()
+                    ic.finishComposingText()
+                    ic.commitText(res.formattedText, 1)
+                    lastFlagsUndo = res.formattedText
+                    statusMessage = "🏳️ ${res.formattedText}"
+                } else {
+                    ic.commitText(spoken, 1)
+                    statusMessage = "اذكر اسم دولتين مثل: مصر لبنان"
+                }
+            }
             KeyboardMode.CALCULATOR,
             KeyboardMode.NORMAL -> {
                 val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
@@ -1110,6 +1191,88 @@ class TafkeekInputMethodService : InputMethodService() {
         normalComposingBuffer.clear()
         gameLetterBuffer.clear()
         unscrambleBuffer.clear()
+        flagSearchBuffer.clear()
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
+    }
+
+    private fun verifyNumberBufferAtCursor(ic: InputConnection): Boolean {
+        if (numberRawBuffer.isEmpty() || lastFormattedNumber.isEmpty()) {
+            numberRawBuffer.clear()
+            lastFormattedNumber = ""
+            return false
+        }
+        val before = ic.getTextBeforeCursor(lastFormattedNumber.length, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(1, 0)?.firstOrNull()
+        val inside = after != null && NumberTransformer.isSupportedDigit(after)
+        if (before != lastFormattedNumber || inside) {
+            numberRawBuffer.clear()
+            lastFormattedNumber = ""
+            return false
+        }
+        return true
+    }
+
+    private fun handleLiveNumberDigit(ic: InputConnection, digitText: String): Boolean {
+        val mode = prefs.numberTransformMode
+        if (mode == NumberTransformMode.NONE) return false
+        if (digitText.length != 1 || !NumberTransformer.isSupportedDigit(digitText[0])) return false
+
+        verifyNumberBufferAtCursor(ic)
+        lastNumberUndo = null
+        numberRawBuffer.append(digitText[0])
+        val nextFormatted = NumberTransformer.transformDigits(numberRawBuffer.toString(), mode)
+        withInternalEdit {
+            if (lastFormattedNumber.isNotEmpty()) {
+                ic.deleteSurroundingText(lastFormattedNumber.length, 0)
+            }
+            ic.commitText(nextFormatted, 1)
+        }
+        lastFormattedNumber = nextFormatted
+        statusMessage = ""
+        updateTopBarAndSuggestions()
+        return true
+    }
+
+    private fun handleLiveNumberBackspace(ic: InputConnection): Boolean {
+        if (prefs.numberTransformMode == NumberTransformMode.NONE) return false
+        if (!verifyNumberBufferAtCursor(ic)) return false
+
+        numberRawBuffer.deleteCharAt(numberRawBuffer.length - 1)
+        val prevLen = lastFormattedNumber.length
+        val nextFormatted = if (numberRawBuffer.isEmpty()) {
+            ""
+        } else {
+            NumberTransformer.transformDigits(numberRawBuffer.toString(), prefs.numberTransformMode)
+        }
+        withInternalEdit {
+            ic.deleteSurroundingText(prevLen, 0)
+            if (nextFormatted.isNotEmpty()) {
+                ic.commitText(nextFormatted, 1)
+            }
+        }
+        lastFormattedNumber = nextFormatted
+        updateTopBarAndSuggestions()
+        return true
+    }
+
+    private fun applyNumberTransformBeforeCursor(
+        ic: InputConnection,
+        sourceSpan: String,
+        transformed: String
+    ) {
+        val before = ic.getTextBeforeCursor(sourceSpan.length, 0)?.toString().orEmpty()
+        if (before == sourceSpan) {
+            withInternalEdit {
+                ic.deleteSurroundingText(sourceSpan.length, 0)
+                ic.commitText(transformed, 1)
+            }
+            lastNumberUndo = Pair(sourceSpan, transformed)
+            numberRawBuffer.clear()
+            lastFormattedNumber = ""
+            statusMessage = "🔢 $sourceSpan ← $transformed"
+            updateTopBarAndSuggestions()
+        }
     }
 
     private fun verifyComposingBufferAtCursor(ic: InputConnection, buffer: StringBuilder): Boolean {
@@ -1155,6 +1318,18 @@ class TafkeekInputMethodService : InputMethodService() {
                 replaceExpressionWithResult(eval)
                 return
             }
+        }
+
+        // Live number reversal / 2-digit dots mode when typing digits on Number Pad, Calculator, or Normal mode
+        if (prefs.numberTransformMode != NumberTransformMode.NONE &&
+            (currentPage == LayoutPage.NUMBERS || prefs.mode == KeyboardMode.CALCULATOR || prefs.mode == KeyboardMode.NORMAL) &&
+            handleLiveNumberDigit(ic, text)
+        ) {
+            return
+        }
+        if (text.none { NumberTransformer.isSupportedDigit(it) }) {
+            numberRawBuffer.clear()
+            lastFormattedNumber = ""
         }
 
         when (prefs.mode) {
@@ -1221,6 +1396,19 @@ class TafkeekInputMethodService : InputMethodService() {
                 verifyComposingBufferAtCursor(ic, unscrambleBuffer)
                 unscrambleBuffer.append(text)
                 withInternalEdit { ic.setComposingText(unscrambleBuffer.toString(), 1) }
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
+            KeyboardMode.FLAGS -> {
+                verifyComposingBufferAtCursor(ic, flagSearchBuffer)
+                val isLetter = text.all { it.isLetter() }
+                if (isLetter) {
+                    flagSearchBuffer.append(text)
+                    withInternalEdit { ic.setComposingText(flagSearchBuffer.toString(), 1) }
+                } else {
+                    flagSearchBuffer.clear()
+                    withInternalEdit { ic.commitText(text, 1) }
+                }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
@@ -1359,6 +1547,9 @@ class TafkeekInputMethodService : InputMethodService() {
             return
         }
 
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
+
         when (prefs.mode) {
             KeyboardMode.SPLIT -> {
                 val spaceStr = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
@@ -1419,6 +1610,20 @@ class TafkeekInputMethodService : InputMethodService() {
                     ic.commitText(" ", 1)
                 }
             }
+            KeyboardMode.FLAGS -> {
+                if (flagSearchBuffer.isNotEmpty()) {
+                    val top = CountryRepository.search(flagSearchBuffer.toString()).firstOrNull()?.country
+                    if (top != null) {
+                        ic.commitText("", 1)
+                        flagSearchBuffer.clear()
+                        selectFlagCountry(top)
+                        return
+                    }
+                    commitPendingBuffersRaw()
+                }
+                ic.commitText(" ", 1)
+                updateTopBarAndSuggestions()
+            }
             KeyboardMode.CALCULATOR -> {
                 val eval = evaluateBeforeCursor()
                 if (eval != null) {
@@ -1451,6 +1656,21 @@ class TafkeekInputMethodService : InputMethodService() {
                 gameCommandBuffer.deleteCharAt(gameCommandBuffer.length - 1)
                 updateTopBarAndSuggestions()
             }
+            return
+        }
+
+        if (handleLiveNumberBackspace(ic)) {
+            return
+        }
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
+
+        if (prefs.mode == KeyboardMode.FLAGS && verifyComposingBufferAtCursor(ic, flagSearchBuffer)) {
+            flagSearchBuffer.deleteCharAt(flagSearchBuffer.length - 1)
+            withInternalEdit {
+                if (flagSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(flagSearchBuffer.toString(), 1)
+            }
+            updateTopBarAndSuggestions()
             return
         }
 
@@ -1570,6 +1790,16 @@ class TafkeekInputMethodService : InputMethodService() {
                 return
             } else {
                 commitPendingBuffersRaw()
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.FLAGS && flagSearchBuffer.isNotEmpty()) {
+            val top = CountryRepository.search(flagSearchBuffer.toString()).firstOrNull()?.country
+            if (top != null) {
+                ic.commitText("", 1)
+                flagSearchBuffer.clear()
+                selectFlagCountry(top)
+                return
             }
         }
 
@@ -1702,6 +1932,38 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
+    private fun refreshFlagsFromClipboard() {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) return
+        val flags = CountryRepository.extractFlagEmojis(clipText)
+        clipboardFlagsSolution = if (flags.isNotEmpty()) {
+            CountryRepository.formatFlagsSplitAndSolid(clipText, prefs.wordSpacingMode)
+        } else {
+            null
+        }
+        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.FLAGS) {
+            updateTopBarAndSuggestions()
+        }
+    }
+
+    private fun selectFlagCountry(country: CountryEntry) {
+        lastFlagsUndo = null
+        flagSelectedCountries.add(country)
+        if (flagSelectedCountries.size >= 2) {
+            val c1 = flagSelectedCountries[0]
+            val c2 = flagSelectedCountries[1]
+            val formatted = "${TextSplitter.splitText(c1.nameAr, prefs.wordSpacingMode)} ${c2.nameAr}"
+            withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
+            lastFlagsUndo = formatted
+            flagSelectedCountries.clear()
+            statusMessage = "🏳️ ${c1.flag}${c2.flag} ← $formatted"
+        } else {
+            statusMessage = ""
+        }
+        updateTopBarAndSuggestions()
+    }
+
     private fun updateTopBarAndSuggestions() {
         val p = palette()
         val mode = prefs.mode
@@ -1710,6 +1972,7 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.CAPITALS -> "⚙️ عواصم"
             KeyboardMode.WORD_GAME -> "⚙️ أوتوبيس"
             KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
+            KeyboardMode.FLAGS -> "⚙️ أعلام"
             KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
             KeyboardMode.NORMAL -> "⚙️ عادي"
         }
@@ -1720,6 +1983,7 @@ class TafkeekInputMethodService : InputMethodService() {
             mode == KeyboardMode.CAPITALS -> "#B45309"
             mode == KeyboardMode.WORD_GAME -> "#7C3AED"
             mode == KeyboardMode.UNSCRAMBLE -> "#059669"
+            mode == KeyboardMode.FLAGS -> "#0F766E"
             mode == KeyboardMode.CALCULATOR -> "#0284C7"
             else -> "#2563EB"
         }
@@ -1760,6 +2024,7 @@ class TafkeekInputMethodService : InputMethodService() {
             null
         }
         val useThreeSlotStrip = mode == KeyboardMode.NORMAL &&
+            currentPage != LayoutPage.NUMBERS &&
             liveMath == null &&
             statusMessage != "اضغط هنا لتفعيل إذن الميكروفون"
         if (useThreeSlotStrip) {
@@ -1776,6 +2041,65 @@ class TafkeekInputMethodService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(36)
             )
+        }
+
+        // Number Pad & Calculator Number Transform bar: mode selector + 1-tap reverse / 2-digit dots chips
+        if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
+            val curNumMode = prefs.numberTransformMode
+            val nextNumMode = when (curNumMode) {
+                NumberTransformMode.NONE -> NumberTransformMode.REVERSE_SOLID
+                NumberTransformMode.REVERSE_SOLID -> NumberTransformMode.REVERSE_SPLIT
+                NumberTransformMode.REVERSE_SPLIT -> NumberTransformMode.PAIR_DOTS
+                NumberTransformMode.PAIR_DOTS -> NumberTransformMode.NONE
+            }
+            val numModeBg = if (curNumMode == NumberTransformMode.NONE) "#334155" else "#0F766E"
+            contextBarContent.addView(createActionChip(curNumMode.shortChipAr, numModeBg) {
+                vibrateKey()
+                prefs.numberTransformMode = nextNumMode
+                numberRawBuffer.clear()
+                lastFormattedNumber = ""
+                statusMessage = "أرقام: ${nextNumMode.labelAr}"
+                updateTopBarAndSuggestions()
+            })
+
+            val numUndo = lastNumberUndo
+            if (numUndo != null) {
+                contextBarContent.addView(createActionChip("↩ ${numUndo.first}", "#475569") {
+                    vibrateKey()
+                    val ic = currentInputConnection
+                    if (ic != null) {
+                        val before = ic.getTextBeforeCursor(numUndo.second.length, 0)?.toString()
+                        if (before == numUndo.second) {
+                            withInternalEdit {
+                                ic.deleteSurroundingText(numUndo.second.length, 0)
+                                ic.commitText(numUndo.first, 1)
+                            }
+                        }
+                    }
+                    lastNumberUndo = null
+                    statusMessage = ""
+                    updateTopBarAndSuggestions()
+                })
+            }
+
+            if (curNumMode == NumberTransformMode.NONE && liveMath == null) {
+                val beforeCursor = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+                val numEval = NumberTransformer.evaluateTrailingNumber(beforeCursor)
+                if (numEval != null) {
+                    contextBarContent.addView(createActionChip("🔁 ${numEval.reversedSolid}", "#1D4ED8") {
+                        vibrateKey()
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSolid) }
+                    })
+                    contextBarContent.addView(createActionChip("✂ ${numEval.reversedSplit}", "#0F766E") {
+                        vibrateKey()
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSplit) }
+                    })
+                    contextBarContent.addView(createActionChip("🔹 ${numEval.pairDots}", "#7C3AED") {
+                        vibrateKey()
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.pairDots) }
+                    })
+                }
+            }
         }
 
         if (liveMath != null) {
@@ -2040,6 +2364,111 @@ class TafkeekInputMethodService : InputMethodService() {
                     contextBarContent.addView(createInfoLabel(msg, "#6EE7B7"))
                 }
             }
+            KeyboardMode.FLAGS -> {
+                if (flagSearchBuffer.isNotEmpty()) {
+                    val matches = CountryRepository.search(flagSearchBuffer.toString()).take(6)
+                    for (m in matches) {
+                        contextBarContent.addView(createActionChip("${m.country.flag} ${m.country.nameAr}", "#0F766E") {
+                            vibrateKey()
+                            currentInputConnection?.commitText("", 1)
+                            flagSearchBuffer.clear()
+                            selectFlagCountry(m.country)
+                        })
+                    }
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        currentInputConnection?.commitText("", 1)
+                        flagSearchBuffer.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                } else if (flagSelectedCountries.isNotEmpty()) {
+                    val c1 = flagSelectedCountries.first()
+                    val split1 = TextSplitter.splitText(c1.nameAr, prefs.wordSpacingMode)
+                    contextBarContent.addView(createInfoLabel("${c1.flag} ← $split1 + اختر العلم 2", "#5EEAD4"))
+                    contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
+                        vibrateKey()
+                        withInternalEdit { currentInputConnection?.commitText(split1, 1) }
+                        lastFlagsUndo = split1
+                        flagSelectedCountries.clear()
+                        statusMessage = "🏳️ ${c1.flag} ← $split1"
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("📄 ${c1.nameAr}", "#334155") {
+                        vibrateKey()
+                        withInternalEdit { currentInputConnection?.commitText(c1.nameAr, 1) }
+                        lastFlagsUndo = c1.nameAr
+                        flagSelectedCountries.clear()
+                        statusMessage = "🏳️ ${c1.flag} ← ${c1.nameAr}"
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        flagSelectedCountries.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                } else {
+                    val before = currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty()
+                    val inlineFlags = CountryRepository.extractFlagEmojis(before)
+                    val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(before, prefs.wordSpacingMode) else null
+                    if (inlineRes != null && inlineFlags.size >= 2) {
+                        val flagSeq = inlineFlags.joinToString("")
+                        contextBarContent.addView(createActionChip("🏳️ حوّل لـ ${inlineRes.formattedText}", "#0F766E") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null && before.endsWith(flagSeq)) {
+                                withInternalEdit {
+                                    ic.deleteSurroundingText(flagSeq.length, 0)
+                                    ic.commitText(inlineRes.formattedText, 1)
+                                }
+                                lastFlagsUndo = inlineRes.formattedText
+                                statusMessage = "🏳️ $flagSeq ← ${inlineRes.formattedText}"
+                                updateTopBarAndSuggestions()
+                            }
+                        })
+                    }
+
+                    val clipRes = clipboardFlagsSolution
+                    if (clipRes != null && clipRes.countries.size >= 2) {
+                        val icons = clipRes.countries.joinToString("") { it.flag }
+                        contextBarContent.addView(createActionChip("📋 $icons ← ${clipRes.formattedText}", "#059669") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(clipRes.formattedText, 1) }
+                            lastFlagsUndo = clipRes.formattedText
+                            clipboardFlagsSolution = null
+                            statusMessage = "🏳️ ${clipRes.formattedText}"
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val undoTxt = lastFlagsUndo
+                    if (undoTxt != null) {
+                        contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null) {
+                                val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
+                                if (tail == undoTxt) {
+                                    withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
+                                }
+                            }
+                            lastFlagsUndo = null
+                            statusMessage = ""
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val toggleText = if (isFlagsTextSearchOpen) "🏳️ الأعلام" else "⌨️ بحث"
+                    contextBarContent.addView(createActionChip(toggleText, "#334155") {
+                        vibrateKey()
+                        isFlagsTextSearchOpen = !isFlagsTextSearchOpen
+                        rebuildKeys()
+                        updateTopBarAndSuggestions()
+                    })
+
+                    val msg = statusMessage.ifEmpty { "اختر علمين: الأول مفكك والثاني صريح" }
+                    contextBarContent.addView(createInfoLabel(msg, "#5EEAD4"))
+                }
+            }
             KeyboardMode.CALCULATOR -> {
                 if (liveMath == null) {
                     val msg = statusMessage.ifEmpty { "اكتب العملية مثل 25*4 ثم اضغط = للحل فوراً" }
@@ -2220,12 +2649,127 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun rebuildKeys() {
         keysContainer.removeAllViews()
+        if (prefs.mode == KeyboardMode.FLAGS && !isFlagsTextSearchOpen && currentPage != LayoutPage.NUMBERS && currentPage != LayoutPage.SYMBOLS) {
+            buildFlagsPickerGrid()
+            return
+        }
         when (currentPage) {
             LayoutPage.ARABIC -> buildArabicKeyboard()
             LayoutPage.ENGLISH -> buildEnglishKeyboard()
             LayoutPage.NUMBERS -> buildNumberPadKeyboard()
             LayoutPage.SYMBOLS -> buildSymbolsKeyboard()
         }
+    }
+
+    private fun buildFlagsPickerGrid() {
+        val p = palette()
+        val totalHeight = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
+        val gridHeight = totalHeight - dp(prefs.keyboardSize.rowHeightDp)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridHeight)
+        }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+
+        val countries = CountryRepository.allCountries
+        val cols = 4
+        var idx = 0
+        while (idx < countries.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            for (c in 0 until cols) {
+                val entry = countries.getOrNull(idx + c)
+                if (entry != null) {
+                    val isSelected = flagSelectedCountries.any { it.iso3 == entry.iso3 }
+                    val tile = TextView(this).apply {
+                        text = "${entry.flag}\n${entry.nameAr}"
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        background = keyDrawable(
+                            if (isSelected) "#0F766E" else p.keyBg,
+                            cornerDp = 8,
+                            strokeHex = if (isSelected) "#2DD4BF" else (p.keyStroke ?: "#383A3E")
+                        )
+                        setPadding(dp(3), dp(6), dp(3), dp(6))
+                        setOnClickListener {
+                            vibrateKey()
+                            selectFlagCountry(entry)
+                            rebuildKeys()
+                        }
+                    }
+                    row.addView(
+                        tile,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(dp(2), dp(2), dp(2), dp(2))
+                        }
+                    )
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
+            }
+            list.addView(row)
+            idx += cols
+        }
+        scroll.addView(list)
+        keysContainer.addView(scroll)
+
+        // Bottom control row inside FLAGS picker
+        val bottomRow = createRowLayout(prefs.keyboardSize.rowHeightDp)
+        bottomRow.addView(
+            createSpecialKey("١٢٣", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                currentPage = LayoutPage.NUMBERS
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.1f)
+        )
+        bottomRow.addView(
+            createSpecialKey("⌨️ بحث", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                isFlagsTextSearchOpen = true
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.5f)
+        )
+        bottomRow.addView(
+            createSpecialKey("📋 حل الحافظة", "#0F766E", cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = "#FFFFFF") {
+                vibrateKey()
+                refreshFlagsFromClipboard()
+                val res = clipboardFlagsSolution
+                if (res != null && res.countries.size >= 2) {
+                    withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
+                    lastFlagsUndo = res.formattedText
+                    statusMessage = "🏳️ ${res.formattedText}"
+                } else {
+                    statusMessage = "انسخ علمين مثل 🇪🇬🇱🇧 أولاً"
+                }
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(2.3f)
+        )
+        bottomRow.addView(
+            createSpecialKey("مسح", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                flagSelectedCountries.clear()
+                statusMessage = ""
+                rebuildKeys()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.1f)
+        )
+        bottomRow.addView(createBackspaceKey(p.fnKeyBg), weightedParams(1.2f))
+        keysContainer.addView(bottomRow)
     }
 
     private fun buildArabicKeyboard() {

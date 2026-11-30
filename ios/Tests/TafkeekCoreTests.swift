@@ -63,4 +63,14 @@ final class TafkeekCoreTests: XCTestCase {
         AutoCorrector.recordBigram(previousWord: "تطبيق", nextWord: "رائع")
         XCTAssertEqual(AutoCorrector.predictNextWords("تطبيق ").first, "رائع")
     }
+
+    func testNumberTransformerAndFlagsSplitSolid() {
+        XCTAssertEqual(NumberTransformer.reverseSolid("45"), "54")
+        XCTAssertEqual(NumberTransformer.reverseSolid("456"), "654")
+        XCTAssertEqual(NumberTransformer.reverseSplit("456"), "6 5 4")
+        XCTAssertEqual(NumberTransformer.formatPairDots("124656"), "12.46.56")
+
+        let flagRes = CountryRepository.formatFlagsSplitAndSolid("🇪🇬🇱🇧")
+        XCTAssertEqual(flagRes?.formattedText, "م ص ر لبنان")
+    }
 }

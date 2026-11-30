@@ -6,6 +6,7 @@ public enum KeyboardMode: String, CaseIterable {
     case capitals = "CAPITALS"
     case wordGame = "WORD_GAME"
     case unscramble = "UNSCRAMBLE"
+    case flags = "FLAGS"
     case calculator = "CALCULATOR"
     case normal = "NORMAL"
 
@@ -15,6 +16,7 @@ public enum KeyboardMode: String, CaseIterable {
         case .capitals: return "عواصم"
         case .wordGame: return "أوتوبيس"
         case .unscramble: return "مبعثرة"
+        case .flags: return "أعلام"
         case .calculator: return "حاسبة"
         case .normal: return "عادي"
         }
@@ -144,6 +146,11 @@ public final class SharedPrefs {
     public var unscrambleWordCountFilter: UnscrambleWordCountFilter {
         get { UnscrambleWordCountFilter(rawValue: defaults.string(forKey: "unscramble_filter") ?? "") ?? .any }
         set { defaults.set(newValue.rawValue, forKey: "unscramble_filter") }
+    }
+
+    public var numberTransformMode: NumberTransformMode {
+        get { NumberTransformMode(rawValue: defaults.string(forKey: "number_transform_mode") ?? "") ?? .none }
+        set { defaults.set(newValue.rawValue, forKey: "number_transform_mode") }
     }
 
     public var keyboardLanguage: String {

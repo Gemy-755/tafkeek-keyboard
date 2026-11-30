@@ -45,6 +45,11 @@ public struct CountryMatch {
     }
 }
 
+public struct FlagFormatResult {
+    public let countries: [CountryEntry]
+    public let formattedText: String
+}
+
 public enum CountryRepository {
     private static let diacriticsScalars: ClosedRange<UInt32> = 0x064B...0x065F
 
@@ -363,5 +368,59 @@ public enum CountryRepository {
         if key.hasPrefix(query) { return 600 + bonus + min(query.count * 10, 100) }
         if query.count >= 3 && key.contains(query) { return 200 + bonus }
         return 0
+    }
+
+    private static let flagToCountry: [String: CountryEntry] = {
+        var map: [String: CountryEntry] = [:]
+        for c in allCountries { map[c.flag] = c }
+        return map
+    }()
+
+    public static func findByFlagEmoji(_ flag: String) -> CountryEntry? {
+        flagToCountry[flag.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    public static func extractFlagEmojis(_ text: String) -> [String] {
+        let scalars = Array(text.unicodeScalars)
+        var flags: [String] = []
+        var i = 0
+        while i + 1 < scalars.count {
+            let a = scalars[i].value
+            let b = scalars[i + 1].value
+            if (0x1F1E6...0x1F1FF).contains(a) && (0x1F1E6...0x1F1FF).contains(b) {
+                flags.append(String(scalars[i]) + String(scalars[i + 1]))
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        return flags
+    }
+
+    public static func formatFlagsSplitAndSolid(
+        _ input: String,
+        wordSpacingMode: WordSpacingMode = .singleSpace
+    ) -> FlagFormatResult? {
+        let flags = extractFlagEmojis(input)
+        let matched: [CountryEntry]
+        if !flags.isEmpty {
+            matched = flags.compactMap { findByFlagEmoji($0) }
+        } else {
+            matched = input.split(whereSeparator: { $0.isWhitespace }).compactMap { tok in
+                let normTok = normalizeArabic(String(tok))
+                return allCountries.first { entry in
+                    normalizeArabic(entry.nameAr) == normTok ||
+                        entry.aliasesAr.contains { normalizeArabic($0) == normTok }
+                }
+            }
+        }
+        guard !matched.isEmpty else { return nil }
+        let firstSplit = TextSplitter.splitText(matched[0].nameAr, wordSpacingMode: wordSpacingMode)
+        if matched.count == 1 {
+            return FlagFormatResult(countries: matched, formattedText: firstSplit)
+        }
+        let restSolid = matched.dropFirst().map { $0.nameAr }.joined(separator: " ")
+        let sep = wordSpacingMode == .doubleSpace ? "  " : " "
+        return FlagFormatResult(countries: matched, formattedText: "\(firstSplit)\(sep)\(restSolid)")
     }
 }

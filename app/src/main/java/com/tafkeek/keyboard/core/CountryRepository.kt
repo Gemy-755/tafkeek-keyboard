@@ -23,6 +23,11 @@ data class CountryMatch(
         get() = if (isEnglishQuery) country.nameEn else country.nameAr
 }
 
+data class FlagFormatResult(
+    val countries: List<CountryEntry>,
+    val formattedText: String
+)
+
 object CountryRepository {
 
     private val DIACRITICS_REGEX = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
@@ -357,5 +362,71 @@ object CountryRepository {
             query.length >= 3 && key.contains(query) -> 200 + primaryBonus
             else -> 0
         }
+    }
+
+    private val flagToCountry: Map<String, CountryEntry> by lazy {
+        allCountries.associateBy { it.flag }
+    }
+
+    fun findByFlagEmoji(flag: String): CountryEntry? = flagToCountry[flag.trim()]
+
+    /**
+     * Extracts all Unicode Regional Indicator flag emojis (e.g. "🇪🇬🇱🇧" -> ["🇪🇬", "🇱🇧"]).
+     */
+    fun extractFlagEmojis(text: String): List<String> {
+        if (text.isEmpty()) return emptyList()
+        val cps = mutableListOf<Int>()
+        var offset = 0
+        while (offset < text.length) {
+            val cp = Character.codePointAt(text, offset)
+            cps.add(cp)
+            offset += Character.charCount(cp)
+        }
+        val flags = mutableListOf<String>()
+        var i = 0
+        while (i + 1 < cps.size) {
+            val a = cps[i]
+            val b = cps[i + 1]
+            if (a in 0x1F1E6..0x1F1FF && b in 0x1F1E6..0x1F1FF) {
+                flags.add(String(Character.toChars(a)) + String(Character.toChars(b)))
+                i += 2
+            } else {
+                i++
+            }
+        }
+        return flags
+    }
+
+    /**
+     * Formats 2+ flag emojis (or country names) with the 1st country split (مفكك)
+     * and the 2nd+ country solid (صريح): e.g. 🇪🇬🇱🇧 -> "م ص ر لبنان".
+     */
+    fun formatFlagsSplitAndSolid(
+        input: String,
+        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE
+    ): FlagFormatResult? {
+        val flags = extractFlagEmojis(input)
+        val matched = if (flags.isNotEmpty()) {
+            flags.mapNotNull { findByFlagEmoji(it) }
+        } else {
+            input.trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .mapNotNull { tok ->
+                    val normTok = normalizeArabic(tok)
+                    allCountries.firstOrNull { entry ->
+                        normalizeArabic(entry.nameAr) == normTok ||
+                            entry.aliasesAr.any { normalizeArabic(it) == normTok }
+                    }
+                }
+        }
+        if (matched.isEmpty()) return null
+        val firstSplit = TextSplitter.splitText(matched.first().nameAr, wordSpacingMode)
+        if (matched.size == 1) {
+            return FlagFormatResult(matched, firstSplit)
+        }
+        val restSolid = matched.drop(1).joinToString(" ") { it.nameAr }
+        val sep = if (wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
+        return FlagFormatResult(matched, "$firstSplit$sep$restSolid")
     }
 }

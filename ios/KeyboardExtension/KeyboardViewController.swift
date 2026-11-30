@@ -14,6 +14,7 @@ final class KeyboardViewController: UIInputViewController {
     private var clipboardPasteAsSplit = false
     private var isSentenceBufferOpen = false
     private var isGameCommandOpen = false
+    private var isFlagsTextSearchOpen = false
     private var isInternalEdit = false
 
     private var sentenceBuffer = ""
@@ -22,6 +23,10 @@ final class KeyboardViewController: UIInputViewController {
     private var normalComposingBuffer = ""
     private var gameLetterBuffer = ""
     private var unscrambleBuffer = ""
+    private var flagSearchBuffer = ""
+    private var flagSelectedCountries: [CountryEntry] = []
+    private var numberRawBuffer = ""
+    private var lastFormattedNumber = ""
 
     private var clipboardAutoSolutions: [UnscrambleSolution] = []
     private var lastAutoSolvedClipboard: String?
@@ -29,6 +34,7 @@ final class KeyboardViewController: UIInputViewController {
     private var lastCapitalUndo: (String, String)?
     private var lastAutoCorrectUndo: (String, String)?
     private var lastCalcUndo: (String, String)?
+    private var lastFlagsUndo: String?
     private var statusMessage = ""
 
     private var heightConstraint: NSLayoutConstraint?
@@ -271,12 +277,136 @@ final class KeyboardViewController: UIInputViewController {
     private func rebuildKeys() {
         keysStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         updateHeightConstraint()
+        if prefs.mode == .flags && !isFlagsTextSearchOpen && currentPage != .numbers && currentPage != .symbols {
+            buildFlagsPickerGrid()
+            return
+        }
         switch currentPage {
         case .arabic: buildArabicKeyboard()
         case .english: buildEnglishKeyboard()
         case .numbers: buildNumberPadKeyboard()
         case .symbols: buildSymbolsKeyboard()
         }
+    }
+
+    private func buildFlagsPickerGrid() {
+        let gridHeight = (prefs.keyboardSize.rowHeight * 3) + 14
+        let scroll = UIScrollView()
+        scroll.showsVerticalScrollIndicator = true
+        scroll.heightAnchor.constraint(equalToConstant: gridHeight).isActive = true
+
+        let list = UIStackView()
+        list.axis = .vertical
+        list.spacing = 4
+        list.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(list)
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            list.topAnchor.constraint(equalTo: scroll.topAnchor),
+            list.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            list.widthAnchor.constraint(equalTo: scroll.widthAnchor)
+        ])
+
+        let countries = CountryRepository.allCountries
+        let cols = 4
+        var idx = 0
+        while idx < countries.count {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = 4
+            row.distribution = .fillEqually
+            row.semanticContentAttribute = .forceRightToLeft
+            for c in 0..<cols {
+                if idx + c < countries.count {
+                    let entry = countries[idx + c]
+                    let isSel = flagSelectedCountries.contains { $0.iso3 == entry.iso3 }
+                    let btn = ActionButton(title: "\(entry.flag)\n\(entry.nameAr)", onTap: { [weak self] in
+                        self?.selectFlagCountry(entry)
+                        self?.rebuildKeys()
+                    })
+                    btn.titleLabel?.numberOfLines = 2
+                    btn.titleLabel?.textAlignment = .center
+                    btn.titleLabel?.font = .systemFont(ofSize: 11)
+                    btn.setTitleColor(.white, for: .normal)
+                    btn.backgroundColor = isSel ? .systemTeal : keyLetterBg
+                    btn.layer.cornerRadius = 6
+                    btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+                    row.addArrangedSubview(btn)
+                } else {
+                    row.addArrangedSubview(UIView())
+                }
+            }
+            list.addArrangedSubview(row)
+            idx += cols
+        }
+        keysStack.addArrangedSubview(scroll)
+
+        let bottomRow = createRowStack(height: prefs.keyboardSize.rowHeight)
+        let numBtn = makeFnKey("١٢٣", width: 48) { [weak self] in
+            self?.currentPage = .numbers
+            self?.rebuildKeys()
+            self?.updateTopBar()
+        }
+        let searchBtn = makeFnKey("⌨️ بحث", width: 72) { [weak self] in
+            self?.isFlagsTextSearchOpen = true
+            self?.rebuildKeys()
+            self?.updateTopBar()
+        }
+        let clipBtn = ActionButton(title: "📋 حل الحافظة", onTap: { [weak self] in
+            guard let self else { return }
+            if let clip = UIPasteboard.general.string,
+               let res = CountryRepository.formatFlagsSplitAndSolid(clip, wordSpacingMode: self.prefs.wordSpacingMode),
+               res.countries.count >= 2 {
+                self.isInternalEdit = true
+                defer { self.isInternalEdit = false }
+                self.textDocumentProxy.insertText(res.formattedText)
+                self.lastFlagsUndo = res.formattedText
+                self.statusMessage = "🏳️ \(res.formattedText)"
+            } else {
+                self.statusMessage = "انسخ علمين مثل 🇪🇬🇱🇧 أولاً"
+            }
+            self.updateTopBar()
+        })
+        clipBtn.setTitleColor(.white, for: .normal)
+        clipBtn.titleLabel?.font = .boldSystemFont(ofSize: 13)
+        clipBtn.backgroundColor = .systemTeal
+        clipBtn.layer.cornerRadius = 5
+
+        let clearBtn = makeFnKey("مسح", width: 52) { [weak self] in
+            self?.flagSelectedCountries.removeAll()
+            self?.statusMessage = ""
+            self?.rebuildKeys()
+            self?.updateTopBar()
+        }
+        let bk = makeBackspaceKey()
+        bk.widthAnchor.constraint(equalToConstant: 46).isActive = true
+
+        bottomRow.addArrangedSubview(numBtn)
+        bottomRow.addArrangedSubview(searchBtn)
+        bottomRow.addArrangedSubview(clipBtn)
+        bottomRow.addArrangedSubview(clearBtn)
+        bottomRow.addArrangedSubview(bk)
+        keysStack.addArrangedSubview(bottomRow)
+    }
+
+    private func selectFlagCountry(_ entry: CountryEntry) {
+        lastFlagsUndo = nil
+        flagSelectedCountries.append(entry)
+        if flagSelectedCountries.count >= 2 {
+            let c1 = flagSelectedCountries[0]
+            let c2 = flagSelectedCountries[1]
+            let formatted = "\(TextSplitter.splitText(c1.nameAr, wordSpacingMode: prefs.wordSpacingMode)) \(c2.nameAr)"
+            isInternalEdit = true
+            textDocumentProxy.insertText(formatted)
+            isInternalEdit = false
+            lastFlagsUndo = formatted
+            flagSelectedCountries.removeAll()
+            statusMessage = "🏳️ \(c1.flag)\(c2.flag) ← \(formatted)"
+        } else {
+            statusMessage = ""
+        }
+        updateTopBar()
     }
 
     private func buildArabicKeyboard() {
@@ -562,6 +692,57 @@ final class KeyboardViewController: UIInputViewController {
         if !unscrambleBuffer.isEmpty && (!before.hasSuffix(unscrambleBuffer) || insideWord) {
             unscrambleBuffer = ""
         }
+        if !flagSearchBuffer.isEmpty && (!before.hasSuffix(flagSearchBuffer) || insideWord) {
+            flagSearchBuffer = ""
+        }
+        if !lastFormattedNumber.isEmpty && (!before.hasSuffix(lastFormattedNumber) || afterFirst.map(NumberTransformer.isSupportedDigit) == true) {
+            numberRawBuffer = ""
+            lastFormattedNumber = ""
+        }
+    }
+
+    private func handleLiveNumberDigit(_ text: String) -> Bool {
+        let mode = prefs.numberTransformMode
+        guard mode != .none, text.count == 1, let ch = text.first, NumberTransformer.isSupportedDigit(ch) else {
+            return false
+        }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if !lastFormattedNumber.isEmpty && !before.hasSuffix(lastFormattedNumber) {
+            numberRawBuffer = ""
+            lastFormattedNumber = ""
+        }
+        numberRawBuffer.append(ch)
+        let nextFormatted = NumberTransformer.transformDigits(numberRawBuffer, mode: mode)
+        deleteChars(lastFormattedNumber.count)
+        textDocumentProxy.insertText(nextFormatted)
+        lastFormattedNumber = nextFormatted
+        statusMessage = ""
+        updateTopBar()
+        return true
+    }
+
+    private func handleLiveNumberBackspace() -> Bool {
+        guard prefs.numberTransformMode != .none, !numberRawBuffer.isEmpty, !lastFormattedNumber.isEmpty else {
+            return false
+        }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        guard before.hasSuffix(lastFormattedNumber) else {
+            numberRawBuffer = ""
+            lastFormattedNumber = ""
+            return false
+        }
+        numberRawBuffer.removeLast()
+        let prevLen = lastFormattedNumber.count
+        let nextFormatted = numberRawBuffer.isEmpty
+            ? ""
+            : NumberTransformer.transformDigits(numberRawBuffer, mode: prefs.numberTransformMode)
+        deleteChars(prevLen)
+        if !nextFormatted.isEmpty {
+            textDocumentProxy.insertText(nextFormatted)
+        }
+        lastFormattedNumber = nextFormatted
+        updateTopBar()
+        return true
     }
 
     private func handleCharacterKey(_ text: String) {
@@ -585,6 +766,16 @@ final class KeyboardViewController: UIInputViewController {
         isInternalEdit = true
         defer { isInternalEdit = false }
         validateComposingBuffersAgainstCursor()
+
+        if prefs.numberTransformMode != .none &&
+            (currentPage == .numbers || prefs.mode == .calculator || prefs.mode == .normal) &&
+            handleLiveNumberDigit(text) {
+            return
+        }
+        if !text.contains(where: { NumberTransformer.isSupportedDigit($0) }) {
+            numberRawBuffer = ""
+            lastFormattedNumber = ""
+        }
 
         switch prefs.mode {
         case .split:
@@ -628,6 +819,14 @@ final class KeyboardViewController: UIInputViewController {
         case .unscramble:
             unscrambleBuffer.append(text)
             textDocumentProxy.insertText(text)
+        case .flags:
+            if text.allSatisfy({ $0.isLetter }) {
+                flagSearchBuffer.append(text)
+                textDocumentProxy.insertText(text)
+            } else {
+                flagSearchBuffer = ""
+                textDocumentProxy.insertText(text)
+            }
         case .calculator:
             lastCalcUndo = nil
             textDocumentProxy.insertText(text)
@@ -738,6 +937,16 @@ final class KeyboardViewController: UIInputViewController {
             } else {
                 textDocumentProxy.insertText(" ")
             }
+        case .flags:
+            if !flagSearchBuffer.isEmpty,
+               let top = CountryRepository.search(flagSearchBuffer).first?.country {
+                deleteChars(flagSearchBuffer.count)
+                flagSearchBuffer = ""
+                selectFlagCountry(top)
+                return
+            }
+            flagSearchBuffer = ""
+            textDocumentProxy.insertText(" ")
         case .calculator:
             if let eval = evaluateBeforeCursor() {
                 replaceExpressionWithResult(eval)
@@ -764,10 +973,16 @@ final class KeyboardViewController: UIInputViewController {
         isInternalEdit = true
         defer { isInternalEdit = false }
         validateComposingBuffersAgainstCursor()
+        if handleLiveNumberBackspace() {
+            return
+        }
+        numberRawBuffer = ""
+        lastFormattedNumber = ""
         if !capitalComposingBuffer.isEmpty { capitalComposingBuffer.removeLast() }
         if !normalComposingBuffer.isEmpty { normalComposingBuffer.removeLast() }
         if !gameLetterBuffer.isEmpty { gameLetterBuffer.removeLast() }
         if !unscrambleBuffer.isEmpty { unscrambleBuffer.removeLast() }
+        if !flagSearchBuffer.isEmpty { flagSearchBuffer.removeLast() }
         textDocumentProxy.deleteBackward()
         updateTopBar()
     }
@@ -831,6 +1046,10 @@ final class KeyboardViewController: UIInputViewController {
             if let top = UnscramblerEngine.shared.solve(spoken, maxResults: 12, wordCountFilter: prefs.unscrambleWordCountFilter).first {
                 textDocumentProxy.insertText(top.text)
             }
+        case .flags:
+            if let res = CountryRepository.formatFlagsSplitAndSolid(spoken, wordSpacingMode: prefs.wordSpacingMode) {
+                textDocumentProxy.insertText(res.formattedText)
+            }
         case .calculator, .normal:
             let processed = prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(spoken) : spoken
             textDocumentProxy.insertText(processed)
@@ -867,6 +1086,9 @@ final class KeyboardViewController: UIInputViewController {
         normalComposingBuffer = ""
         gameLetterBuffer = ""
         unscrambleBuffer = ""
+        flagSearchBuffer = ""
+        numberRawBuffer = ""
+        lastFormattedNumber = ""
     }
 
     private func syncSystemClipboardToHistory() {
@@ -965,9 +1187,37 @@ final class KeyboardViewController: UIInputViewController {
         topBarStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         modeStatusButton.setTitle("⚙️ \(prefs.mode.labelAr)", for: .normal)
 
-        if currentPage == .numbers || prefs.mode == .calculator, let eval = evaluateBeforeCursor() {
-            addTopChip("🧮 \(eval.formattedResult)", bg: UIColor.systemBlue) { [weak self] in
-                self?.replaceExpressionWithResult(eval)
+        if currentPage == .numbers || prefs.mode == .calculator {
+            let curNumMode = prefs.numberTransformMode
+            let allModes = NumberTransformMode.allCases
+            let nextMode = allModes[((allModes.firstIndex(of: curNumMode) ?? 0) + 1) % allModes.count]
+            addTopChip(curNumMode.shortChipAr, bg: curNumMode == .none ? keyFnBg : .systemTeal) { [weak self] in
+                guard let self else { return }
+                self.prefs.numberTransformMode = nextMode
+                self.numberRawBuffer = ""
+                self.lastFormattedNumber = ""
+                self.updateTopBar()
+            }
+
+            if curNumMode == .none {
+                let before = textDocumentProxy.documentContextBeforeInput ?? ""
+                if let eval = evaluateBeforeCursor() {
+                    addTopChip("🧮 \(eval.formattedResult)", bg: UIColor.systemBlue) { [weak self] in
+                        self?.replaceExpressionWithResult(eval)
+                    }
+                } else if let numEval = NumberTransformer.evaluateTrailingNumber(before) {
+                    let applyNum: (String) -> Void = { [weak self] out in
+                        guard let self else { return }
+                        self.isInternalEdit = true
+                        defer { self.isInternalEdit = false }
+                        self.deleteChars(numEval.sourceSpan.count)
+                        self.textDocumentProxy.insertText(out)
+                        self.updateTopBar()
+                    }
+                    addTopChip("🔁 \(numEval.reversedSolid)", bg: .systemBlue) { applyNum(numEval.reversedSolid) }
+                    addTopChip("✂ \(numEval.reversedSplit)", bg: .systemTeal) { applyNum(numEval.reversedSplit) }
+                    addTopChip("🔹 \(numEval.pairDots)", bg: .systemPurple) { applyNum(numEval.pairDots) }
+                }
             }
         }
 
@@ -1094,9 +1344,49 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 addTopLabel("انسخ الحروف أو اكتبها هنا")
             }
+        case .flags:
+            if !flagSearchBuffer.isEmpty {
+                for m in CountryRepository.search(flagSearchBuffer).prefix(6) {
+                    addTopChip("\(m.country.flag) \(m.country.nameAr)", bg: .systemTeal) { [weak self] in
+                        guard let self else { return }
+                        self.deleteChars(self.flagSearchBuffer.count)
+                        self.flagSearchBuffer = ""
+                        self.selectFlagCountry(m.country)
+                    }
+                }
+            } else if let c1 = flagSelectedCountries.first {
+                let split1 = TextSplitter.splitText(c1.nameAr, wordSpacingMode: prefs.wordSpacingMode)
+                addTopLabel("\(c1.flag) ← \(split1) + اختر العلم 2")
+                addTopChip("✂ \(split1)", bg: .systemTeal) { [weak self] in
+                    self?.textDocumentProxy.insertText(split1)
+                    self?.flagSelectedCountries.removeAll()
+                    self?.updateTopBar()
+                }
+                addTopChip("✕", bg: keyFnBg) { [weak self] in
+                    self?.flagSelectedCountries.removeAll()
+                    self?.updateTopBar()
+                }
+            } else {
+                if let clip = UIPasteboard.general.string,
+                   let res = CountryRepository.formatFlagsSplitAndSolid(clip, wordSpacingMode: prefs.wordSpacingMode),
+                   res.countries.count >= 2 {
+                    let icons = res.countries.map { $0.flag }.joined()
+                    addTopChip("📋 \(icons) ← \(res.formattedText)", bg: .systemGreen) { [weak self] in
+                        self?.textDocumentProxy.insertText(res.formattedText)
+                        self?.updateTopBar()
+                    }
+                }
+                addTopChip(isFlagsTextSearchOpen ? "🏳️ الأعلام" : "⌨️ بحث", bg: keyFnBg) { [weak self] in
+                    self?.isFlagsTextSearchOpen.toggle()
+                    self?.rebuildKeys()
+                    self?.updateTopBar()
+                }
+                addTopLabel(statusMessage.isEmpty ? "اختر علمين: الأول مفكك والثاني صريح" : statusMessage)
+            }
         case .calculator:
             addTopLabel(statusMessage.isEmpty ? "اكتب العملية مثل 25*4 ثم =" : statusMessage)
         case .normal:
+            if currentPage == .numbers { return }
             if !normalComposingBuffer.isEmpty {
                 let typing = normalComposingBuffer
                 let res = AutoCorrector.suggest(typing)
@@ -1176,6 +1466,7 @@ final class KeyboardViewController: UIInputViewController {
         let r2 = makeSettingsRow([
             ("أوتوبيس", prefs.mode == .wordGame, { [weak self] in self?.selectMode(.wordGame) }),
             ("مبعثرة", prefs.mode == .unscramble, { [weak self] in self?.selectMode(.unscramble) }),
+            ("أعلام", prefs.mode == .flags, { [weak self] in self?.selectMode(.flags) }),
             ("حاسبة", prefs.mode == .calculator, { [weak self] in self?.selectMode(.calculator) })
         ])
         settingsStack.addArrangedSubview(r1)
@@ -1250,6 +1541,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func selectMode(_ mode: KeyboardMode) {
         commitPendingBuffersRaw()
+        flagSelectedCountries.removeAll()
+        isFlagsTextSearchOpen = false
         prefs.mode = mode
         if mode == .calculator {
             currentPage = .numbers
@@ -1257,8 +1550,14 @@ final class KeyboardViewController: UIInputViewController {
             isClipboardOpen = false
             updatePanelVisibility()
             rebuildKeys()
+        } else if mode == .flags {
+            isSettingsOpen = false
+            isClipboardOpen = false
+            updatePanelVisibility()
+            rebuildKeys()
         } else {
             if mode == .unscramble { refreshUnscrambleFromClipboard(force: false) }
+            rebuildKeys()
             rebuildSettingsPanel()
         }
         updateTopBar()

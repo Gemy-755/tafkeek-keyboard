@@ -70,4 +70,14 @@ class CountryRepositoryTest {
         assertNotNull(match)
         assertEquals("طوكيو", match?.displayCapital)
     }
+
+    @Test
+    fun formatsTwoFlagEmojisFirstSplitSecondSolid() {
+        val res = CountryRepository.formatFlagsSplitAndSolid("🇪🇬🇱🇧")
+        assertNotNull(res)
+        assertEquals("م ص ر لبنان", res?.formattedText)
+
+        val spaced = CountryRepository.formatFlagsSplitAndSolid("🇸🇦 🇯🇴")
+        assertEquals("ا ل س ع و د ي ة الأردن", spaced?.formattedText)
+    }
 }

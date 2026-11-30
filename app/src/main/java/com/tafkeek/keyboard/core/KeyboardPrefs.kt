@@ -8,6 +8,7 @@ enum class KeyboardMode {
     CAPITALS,   // مود العواصم
     WORD_GAME,  // مود أوتوبيس (ولد/بنت/جماد/نبات/بلد/حيوان)
     UNSCRAMBLE, // مود حل الكلمات المبعثرة (1-3 كلمات)
+    FLAGS,      // مود علم مفكك + علم صريح
     CALCULATOR, // مود الآلة الحاسبة السريعة
     NORMAL      // الوضع العادي (مع التصحيح التلقائي)
 }
@@ -124,6 +125,17 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putBoolean(KEY_AUTO_CORRECT, value).apply()
         }
 
+    var numberTransformMode: NumberTransformMode
+        get() = runCatching {
+            NumberTransformMode.valueOf(
+                prefs.getString(KEY_NUMBER_TRANSFORM_MODE, NumberTransformMode.NONE.name)
+                    ?: NumberTransformMode.NONE.name
+            )
+        }.getOrDefault(NumberTransformMode.NONE)
+        set(value) {
+            prefs.edit().putString(KEY_NUMBER_TRANSFORM_MODE, value.name).apply()
+        }
+
     var wordGameAutoInsert: Boolean
         get() = prefs.getBoolean(KEY_WORD_GAME_AUTO_INSERT, false)
         set(value) {
@@ -231,6 +243,7 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_WORD_SPACING = "word_spacing_mode"
         private const val KEY_AUTO_REPLACE_CAPITAL = "auto_replace_capital"
         private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
+        private const val KEY_NUMBER_TRANSFORM_MODE = "number_transform_mode"
         private const val KEY_WORD_GAME_AUTO_INSERT = "word_game_auto_insert"
         private const val KEY_GAME_COUNT_PREFIX = "game_count_"
         private const val KEY_GAME_SPLIT_PREFIX = "game_split_"

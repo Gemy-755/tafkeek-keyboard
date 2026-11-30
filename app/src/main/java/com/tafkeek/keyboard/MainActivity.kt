@@ -273,12 +273,15 @@ class MainActivity : Activity() {
             val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val mGame = choiceChip("🎯 أوتوبيس") { prefs.mode = KeyboardMode.WORD_GAME; refreshSettingsChips() }
             val mUnscramble = choiceChip("🧩 مبعثرة") { prefs.mode = KeyboardMode.UNSCRAMBLE; refreshSettingsChips() }
+            val mFlags = choiceChip("🏳️ أعلام") { prefs.mode = KeyboardMode.FLAGS; refreshSettingsChips() }
             val mCalc = choiceChip("🧮 حاسبة") { prefs.mode = KeyboardMode.CALCULATOR; refreshSettingsChips() }
             modeChips[KeyboardMode.WORD_GAME] = mGame
             modeChips[KeyboardMode.UNSCRAMBLE] = mUnscramble
+            modeChips[KeyboardMode.FLAGS] = mFlags
             modeChips[KeyboardMode.CALCULATOR] = mCalc
             modeRow2.addView(mGame, chipParams())
             modeRow2.addView(mUnscramble, chipParams())
+            modeRow2.addView(mFlags, chipParams())
             modeRow2.addView(mCalc, chipParams())
             card.addView(modeRow2, marginParams(bottomDp = 12))
 
@@ -661,6 +664,7 @@ class MainActivity : Activity() {
                 KeyboardMode.CAPITALS -> "#D97706"
                 KeyboardMode.WORD_GAME -> "#7C3AED"
                 KeyboardMode.UNSCRAMBLE -> "#059669"
+                KeyboardMode.FLAGS -> "#0F766E"
                 KeyboardMode.CALCULATOR -> "#0284C7"
                 KeyboardMode.NORMAL -> "#2563EB"
             }
