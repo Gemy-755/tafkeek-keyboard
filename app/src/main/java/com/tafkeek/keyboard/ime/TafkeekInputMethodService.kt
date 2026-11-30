@@ -416,9 +416,14 @@ class TafkeekInputMethodService : InputMethodService() {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (isInternalEdit) return
-        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
-            numberRawBuffer.clear()
-            lastFormattedNumber = ""
+        val ic = currentInputConnection
+        if (numberRawBuffer.isNotEmpty() || lastFormattedNumber.isNotEmpty()) {
+            if (ic != null) {
+                verifyNumberBufferAtCursor(ic)
+            } else {
+                numberRawBuffer.clear()
+                lastFormattedNumber = ""
+            }
         }
         val hasActiveBuffer = capitalComposingBuffer.isNotEmpty() ||
             normalComposingBuffer.isNotEmpty() ||
@@ -1223,10 +1228,15 @@ class TafkeekInputMethodService : InputMethodService() {
         numberRawBuffer.append(digitText[0])
         val nextFormatted = NumberTransformer.transformDigits(numberRawBuffer.toString(), mode)
         withInternalEdit {
-            if (lastFormattedNumber.isNotEmpty()) {
-                ic.deleteSurroundingText(lastFormattedNumber.length, 0)
+            ic.beginBatchEdit()
+            try {
+                if (lastFormattedNumber.isNotEmpty()) {
+                    ic.deleteSurroundingText(lastFormattedNumber.length, 0)
+                }
+                ic.commitText(nextFormatted, 1)
+            } finally {
+                ic.endBatchEdit()
             }
-            ic.commitText(nextFormatted, 1)
         }
         lastFormattedNumber = nextFormatted
         statusMessage = ""
@@ -1246,9 +1256,14 @@ class TafkeekInputMethodService : InputMethodService() {
             NumberTransformer.transformDigits(numberRawBuffer.toString(), prefs.numberTransformMode)
         }
         withInternalEdit {
-            ic.deleteSurroundingText(prevLen, 0)
-            if (nextFormatted.isNotEmpty()) {
-                ic.commitText(nextFormatted, 1)
+            ic.beginBatchEdit()
+            try {
+                ic.deleteSurroundingText(prevLen, 0)
+                if (nextFormatted.isNotEmpty()) {
+                    ic.commitText(nextFormatted, 1)
+                }
+            } finally {
+                ic.endBatchEdit()
             }
         }
         lastFormattedNumber = nextFormatted
@@ -1320,7 +1335,7 @@ class TafkeekInputMethodService : InputMethodService() {
             }
         }
 
-        // Live number reversal / 2-digit dots mode when typing digits on Number Pad, Calculator, or Normal mode
+        // Live number reversal / solid+reverse / 2-digit dots mode when typing digits
         if (prefs.numberTransformMode != NumberTransformMode.NONE &&
             (currentPage == LayoutPage.NUMBERS || prefs.mode == KeyboardMode.CALCULATOR || prefs.mode == KeyboardMode.NORMAL) &&
             handleLiveNumberDigit(ic, text)
@@ -2043,68 +2058,34 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
 
-        // Number Pad & Calculator Number Transform bar: mode selector + 1-tap reverse / 2-digit dots chips
+        // Number Pad & Calculator: direct 4-mode selector ([عادي] [عكس] [عكس صريح] [خانتين .]), no word suggestions
         if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
-            val curNumMode = prefs.numberTransformMode
-            val nextNumMode = when (curNumMode) {
-                NumberTransformMode.NONE -> NumberTransformMode.REVERSE_ONLY
-                NumberTransformMode.REVERSE_ONLY -> NumberTransformMode.SOLID_PLUS_REVERSE
-                NumberTransformMode.SOLID_PLUS_REVERSE -> NumberTransformMode.REVERSE_SPLIT
-                NumberTransformMode.REVERSE_SPLIT -> NumberTransformMode.PAIR_DOTS
-                NumberTransformMode.PAIR_DOTS -> NumberTransformMode.NONE
-            }
-            val numModeBg = if (curNumMode == NumberTransformMode.NONE) "#334155" else "#0F766E"
-            contextBarContent.addView(createActionChip(curNumMode.shortChipAr, numModeBg) {
-                vibrateKey()
-                prefs.numberTransformMode = nextNumMode
-                numberRawBuffer.clear()
-                lastFormattedNumber = ""
-                statusMessage = "أرقام: ${nextNumMode.labelAr}"
-                updateTopBarAndSuggestions()
-            })
-
-            val numUndo = lastNumberUndo
-            if (numUndo != null) {
-                contextBarContent.addView(createActionChip("↩ ${numUndo.first}", "#475569") {
+            val numModes = listOf(
+                NumberTransformMode.NONE,
+                NumberTransformMode.REVERSE_ONLY,
+                NumberTransformMode.SOLID_PLUS_REVERSE,
+                NumberTransformMode.PAIR_DOTS
+            )
+            for (nm in numModes) {
+                val active = prefs.numberTransformMode == nm
+                val bg = if (active) "#0F766E" else "#2A2C30"
+                contextBarContent.addView(createActionChip(nm.labelAr, bg) {
                     vibrateKey()
-                    val ic = currentInputConnection
-                    if (ic != null) {
-                        val before = ic.getTextBeforeCursor(numUndo.second.length, 0)?.toString()
-                        if (before == numUndo.second) {
-                            withInternalEdit {
-                                ic.deleteSurroundingText(numUndo.second.length, 0)
-                                ic.commitText(numUndo.first, 1)
-                            }
-                        }
-                    }
-                    lastNumberUndo = null
+                    prefs.numberTransformMode = nm
+                    numberRawBuffer.clear()
+                    lastFormattedNumber = ""
                     statusMessage = ""
                     updateTopBarAndSuggestions()
                 })
             }
 
-            if (curNumMode == NumberTransformMode.NONE && liveMath == null) {
-                val beforeCursor = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
-                val numEval = NumberTransformer.evaluateTrailingNumber(beforeCursor)
-                if (numEval != null) {
-                    contextBarContent.addView(createActionChip("🔁 ${numEval.reversedOnly}", "#1D4ED8") {
-                        vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedOnly) }
-                    })
-                    contextBarContent.addView(createActionChip("🔀 ${numEval.solidPlusReverse}", "#059669") {
-                        vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.solidPlusReverse) }
-                    })
-                    contextBarContent.addView(createActionChip("🔹 ${numEval.pairDots}", "#7C3AED") {
-                        vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.pairDots) }
-                    })
-                    contextBarContent.addView(createActionChip("✂ ${numEval.reversedSplit}", "#0F766E") {
-                        vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSplit) }
-                    })
-                }
+            if (liveMath != null) {
+                contextBarContent.addView(createActionChip("🧮 ${liveMath.formattedResult}", "#0284C7") {
+                    vibrateKey()
+                    replaceExpressionWithResult(liveMath)
+                })
             }
+            return
         }
 
         if (liveMath != null) {
@@ -2663,6 +2644,9 @@ class TafkeekInputMethodService : InputMethodService() {
             LayoutPage.ENGLISH -> buildEnglishKeyboard()
             LayoutPage.NUMBERS -> buildNumberPadKeyboard()
             LayoutPage.SYMBOLS -> buildSymbolsKeyboard()
+        }
+        if (::settingsToggleBtn.isInitialized && ::contextBarContent.isInitialized) {
+            updateTopBarAndSuggestions()
         }
     }
 

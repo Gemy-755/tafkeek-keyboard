@@ -65,12 +65,11 @@ final class TafkeekCoreTests: XCTestCase {
     }
 
     func testNumberTransformerAndFlagsSplitSolid() {
-        XCTAssertEqual(NumberTransformer.reverseOnly("45"), "54")
-        XCTAssertEqual(NumberTransformer.reverseOnly("456"), "654")
-        XCTAssertEqual(NumberTransformer.solidPlusReverse("45"), "4554")
-        XCTAssertEqual(NumberTransformer.solidPlusReverse("456"), "456654")
-        XCTAssertEqual(NumberTransformer.reverseSplit("456"), "6 5 4")
-        XCTAssertEqual(NumberTransformer.formatPairDots("124656"), "12.46.56")
+        XCTAssertEqual(NumberTransformer.transformDigits("56", mode: .reverseOnly), "65")
+        XCTAssertEqual(NumberTransformer.transformDigits("456", mode: .reverseOnly), "654")
+        XCTAssertEqual(NumberTransformer.transformDigits("45", mode: .solidPlusReverse), "4554")
+        XCTAssertEqual(NumberTransformer.transformDigits("456", mode: .solidPlusReverse), "456654")
+        XCTAssertEqual(NumberTransformer.transformDigits("124656", mode: .pairDots), "12.46.56")
 
         let flagRes = CountryRepository.formatFlagsSplitAndSolid("🇪🇬🇱🇧")
         XCTAssertEqual(flagRes?.formattedText, "م ص ر لبنان")

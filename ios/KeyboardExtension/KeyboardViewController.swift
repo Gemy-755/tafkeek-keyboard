@@ -287,6 +287,9 @@ final class KeyboardViewController: UIInputViewController {
         case .numbers: buildNumberPadKeyboard()
         case .symbols: buildSymbolsKeyboard()
         }
+        if topBarStack.superview != nil {
+            updateTopBar()
+        }
     }
 
     private func buildFlagsPickerGrid() {
@@ -1188,38 +1191,22 @@ final class KeyboardViewController: UIInputViewController {
         modeStatusButton.setTitle("⚙️ \(prefs.mode.labelAr)", for: .normal)
 
         if currentPage == .numbers || prefs.mode == .calculator {
-            let curNumMode = prefs.numberTransformMode
-            let allModes = NumberTransformMode.allCases
-            let nextMode = allModes[((allModes.firstIndex(of: curNumMode) ?? 0) + 1) % allModes.count]
-            addTopChip(curNumMode.shortChipAr, bg: curNumMode == .none ? keyFnBg : .systemTeal) { [weak self] in
-                guard let self else { return }
-                self.prefs.numberTransformMode = nextMode
-                self.numberRawBuffer = ""
-                self.lastFormattedNumber = ""
-                self.updateTopBar()
-            }
-
-            if curNumMode == .none {
-                let before = textDocumentProxy.documentContextBeforeInput ?? ""
-                if let eval = evaluateBeforeCursor() {
-                    addTopChip("🧮 \(eval.formattedResult)", bg: UIColor.systemBlue) { [weak self] in
-                        self?.replaceExpressionWithResult(eval)
-                    }
-                } else if let numEval = NumberTransformer.evaluateTrailingNumber(before) {
-                    let applyNum: (String) -> Void = { [weak self] out in
-                        guard let self else { return }
-                        self.isInternalEdit = true
-                        defer { self.isInternalEdit = false }
-                        self.deleteChars(numEval.sourceSpan.count)
-                        self.textDocumentProxy.insertText(out)
-                        self.updateTopBar()
-                    }
-                    addTopChip("🔁 \(numEval.reversedOnly)", bg: .systemBlue) { applyNum(numEval.reversedOnly) }
-                    addTopChip("🔀 \(numEval.solidPlusReverse)", bg: .systemGreen) { applyNum(numEval.solidPlusReverse) }
-                    addTopChip("🔹 \(numEval.pairDots)", bg: .systemPurple) { applyNum(numEval.pairDots) }
-                    addTopChip("✂ \(numEval.reversedSplit)", bg: .systemTeal) { applyNum(numEval.reversedSplit) }
+            for nm in NumberTransformMode.allCases {
+                let active = prefs.numberTransformMode == nm
+                addTopChip(nm.labelAr, bg: active ? .systemTeal : keyFnBg) { [weak self] in
+                    guard let self else { return }
+                    self.prefs.numberTransformMode = nm
+                    self.numberRawBuffer = ""
+                    self.lastFormattedNumber = ""
+                    self.updateTopBar()
                 }
             }
+            if let eval = evaluateBeforeCursor() {
+                addTopChip("🧮 \(eval.formattedResult)", bg: UIColor.systemBlue) { [weak self] in
+                    self?.replaceExpressionWithResult(eval)
+                }
+            }
+            return
         }
 
         switch prefs.mode {
