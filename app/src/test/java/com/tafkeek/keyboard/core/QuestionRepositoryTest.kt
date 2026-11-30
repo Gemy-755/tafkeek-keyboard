@@ -109,6 +109,24 @@ class QuestionRepositoryTest {
         """.trimIndent()
         val ddgAns = OnlineQuestionSearch.parseDuckDuckGoLiteHtml(ddgHtml, "كم عدد اسنان الانسان البالغ")
         assertEquals("32 سناً", ddgAns.firstOrNull()?.answer)
+
+        // Spam / forum nav noise & sidebar location fragments must be rejected cleanly
+        val noisyBingHtml = """
+            <div class="df_c">باريس</div>
+            <ul>
+              <li class="b_algo">
+                <h2><a href="#">Lowyat Forum</a></h2>
+                <div class="b_caption"><p>NET -&gt; Kopitiam Bump Topic Add Reply RSS Feed ‹ Page 1 of 3 Bottom Outline</p></div>
+              </li>
+              <li class="b_algo">
+                <h2><a href="#">كم يبلغ ارتفاع برج إيفل؟ - موضوع سؤال وجواب</a></h2>
+                <div class="b_caption"><p>يبلغ ارتفاع برج إيفل 324 م مع الهوائي في الأعلى.</p></div>
+              </li>
+            </ul>
+        """.trimIndent()
+        val cleanHeight = OnlineQuestionSearch.parseBingHtml(noisyBingHtml, "ما هو ارتفاع برج ايفيل؟")
+        assertEquals("324 م", cleanHeight.firstOrNull()?.answer)
+        assertTrue(cleanHeight.none { it.answer.contains("Kopitiam") || it.answer == "باريس" })
     }
 
     @Test

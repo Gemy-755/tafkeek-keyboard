@@ -25,8 +25,19 @@ object OnlineQuestionSearch {
         "علي", "عن", "الي", "مع", "حيث", "كل", "اي"
     )
 
+    private val METRIC_STOP_WORDS = setOf(
+        "طول", "ارتفاع", "عمق", "عرض", "مساحه", "وزن", "كتله", "سرعه", "درجه",
+        "عمر", "تاريخ", "عاصمه", "سعر", "يبلغ", "تبلغ", "يصل", "تصل", "اسم", "لقب"
+    )
+
+    private val SPAM_OR_NAV_MARKERS = listOf(
+        "bump topic", "add reply", "rss feed", "page 1 of", "bottom outline",
+        "javascript is disabled", "enable cookies", "access denied", "cloudflare",
+        "captcha", "sign in to", "log in to", "lowyat"
+    )
+
     private val UNITS_PATTERN =
-        "(?:كيلومتراً|كيلومترا|كيلومترًا|كيلومتر|متراً|مترا|مترًا|متر|سنتيمتر|سم|مم|كم|مليون|مليار|ألف|الف|طن|كجم|كيلوغرام|غرام|جم|سناً|سنا|سنًا|سن|عظمة|عضمة|عضلة|عضلات|سنة|سنوات|عاماً|عاما|عام|شهراً|شهرا|شهر|يوماً|يوما|يوم|ساعة|ساعات|دقيقة|دقائق|ثانية|ثوان|درجة|كوكب|كواكب|دولة|دول|مرة|مرات|لقب|ألقاب|بطولة|هدف|هدفاً|لاعب|لاعباً|قدم|قدماً|ميل|لتر|٪|%)"
+        "(?:كيلومتراً|كيلومترا|كيلومترًا|كيلومتر|متراً|مترا|مترًا|متر|سنتيمتر|سم|مم|كم|مليون|مليار|ألف|الف|طن|كجم|كيلوغرام|غرام|جم|سناً|سنا|سنًا|سن|عظمة|عضمة|عضلة|عضلات|سنة|سنوات|عاماً|عاما|عام|شهراً|شهرا|شهر|يوماً|يوما|يوم|ساعة|ساعات|دقيقة|دقائق|ثانية|ثوان|درجة|كوكب|كواكب|دولة|دول|مرة|مرات|لقب|ألقاب|بطولة|هدف|هدفاً|لاعب|لاعباً|قدم|قدماً|ميل|لتر|٪|%|م)"
 
     private val NUMBER_UNIT_REGEX = Regex(
         "([0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?\\s*(?:(?:و|إلى|الى|-)\\s*[0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?\\s*)?$UNITS_PATTERN)(?=\\s|$|[،.؟!])"
@@ -63,10 +74,15 @@ object OnlineQuestionSearch {
         return cleaned.joinToString(" ").trim()
     }
 
+    private data class RankedAnswer(
+        val item: OnlineAnswer,
+        val isDirect: Boolean
+    )
+
     /**
-     * Queries live web search engines directly (Bing Web Search primary, DuckDuckGo Lite secondary,
-     * Wikipedia + DuckDuckGo Instant Answer fallback) and extracts concise direct answers rather than
-     * returning the topic's own title. Safe to call only from a background thread.
+     * Searches live web search engines (DuckDuckGo Lite Arabic + Arabic/English Wikipedia + Bing Arabic)
+     * with strict language and topic-relevance filtering so off-topic or forum-navigation spam never leaks.
+     * Safe to call only from a background thread.
      */
     fun searchOnline(
         rawQuery: String,
@@ -81,44 +97,38 @@ object OnlineQuestionSearch {
             cache[cacheKey]?.let { return it }
         }
 
-        val collected = mutableListOf<OnlineAnswer>()
+        val collected = mutableListOf<RankedAnswer>()
+        val isArabic = CountryRepository.isArabicText(trimmed)
+        val keywords = buildSearchKeywords(trimmed).ifEmpty { trimmed }
+        val subjectKeywords = extractSubjectKeywords(trimmed)
 
-        // 1. Live Web Search: Bing (fast, returns direct Arabic Q&A snippets across web sources)
-        fetchBingWeb(trimmed, collected)
+        // 1. DuckDuckGo Lite (clean, ad-free web snippets supporting Arabic via kl=xa-ar)
+        fetchDuckDuckGoLite(trimmed, isArabic, collected)
 
-        // 2. Live Web Search fallback: DuckDuckGo Lite
-        if (collected.isEmpty()) {
-            fetchDuckDuckGoLite(trimmed, collected)
+        // 2. Wikipedia API (highly reliable direct factual extracts with compliant User-Agent)
+        if (collected.none { it.isDirect } || collected.size < maxResults) {
+            val host = if (isArabic) "ar.wikipedia.org" else "en.wikipedia.org"
+            val wikiQuery = if (subjectKeywords.size >= 2) subjectKeywords.joinToString(" ") else keywords
+            fetchWikipedia(host = host, query = wikiQuery, rawQuery = trimmed, resultsOut = collected)
+
+            if (collected.isEmpty() && wikiQuery != keywords) {
+                fetchWikipedia(host = host, query = keywords, rawQuery = trimmed, resultsOut = collected)
+            }
         }
 
-        // 3. Wikipedia API fallback with compliant User-Agent and longer extracts for answer parsing
-        if (collected.isEmpty()) {
-            val keywords = buildSearchKeywords(trimmed).ifEmpty { trimmed }
-            val isArabic = CountryRepository.isArabicText(trimmed)
-            val host = if (isArabic) "ar.wikipedia.org" else "en.wikipedia.org"
-            fetchWikipedia(host = host, query = keywords, rawQuery = trimmed, resultsOut = collected)
-
-            if (collected.isEmpty() && isArabic) {
-                val words = keywords.split(Regex("\\s+")).filter { it.length >= 3 }
-                if (words.size > 4) {
-                    fetchWikipedia(
-                        host = host,
-                        query = words.take(4).joinToString(" "),
-                        rawQuery = trimmed,
-                        resultsOut = collected
-                    )
-                }
-            }
+        // 3. Bing Web Search Arabic (mkt=ar-EG&setlang=ar&cc=EG) when earlier sources lack a direct hit
+        if (collected.none { it.isDirect } || collected.size < 2) {
+            fetchBingWeb(trimmed.trimEnd('؟', '?').trim(), collected)
         }
 
         // 4. DuckDuckGo Instant Answer JSON fallback
         if (collected.isEmpty()) {
-            val keywords = buildSearchKeywords(trimmed).ifEmpty { trimmed }
             fetchDuckDuckGoInstant(keywords, trimmed, collected)
         }
 
-        val finalResults = collected
-            .map { it.copy(answer = it.answer.trim()) }
+        val ordered = collected.filter { it.isDirect } + collected.filter { !it.isDirect }
+        val finalResults = ordered
+            .map { it.item.copy(answer = it.item.answer.trim()) }
             .filter { it.answer.length >= 2 }
             .distinctBy { CountryRepository.normalizeArabic(it.answer) }
             .take(maxResults)
@@ -129,21 +139,26 @@ object OnlineQuestionSearch {
         return finalResults
     }
 
-    private fun fetchBingWeb(rawQuery: String, resultsOut: MutableList<OnlineAnswer>) {
+    private fun fetchDuckDuckGoLite(
+        rawQuery: String,
+        isArabic: Boolean,
+        resultsOut: MutableList<RankedAnswer>
+    ) {
         runCatching {
             val encoded = URLEncoder.encode(rawQuery, "UTF-8")
-            val url = "https://www.bing.com/search?q=$encoded&setlang=ar"
+            val region = if (isArabic) "&kl=xa-ar" else ""
+            val url = "https://lite.duckduckgo.com/lite/?q=$encoded$region"
             val body = httpGet(url, userAgent = BROWSER_UA, accept = "text/html") ?: return
-            resultsOut.addAll(parseBingHtml(body, rawQuery))
+            resultsOut.addAll(parseDuckDuckGoLiteRanked(body, rawQuery))
         }
     }
 
-    private fun fetchDuckDuckGoLite(rawQuery: String, resultsOut: MutableList<OnlineAnswer>) {
+    private fun fetchBingWeb(rawQuery: String, resultsOut: MutableList<RankedAnswer>) {
         runCatching {
             val encoded = URLEncoder.encode(rawQuery, "UTF-8")
-            val url = "https://lite.duckduckgo.com/lite/?q=$encoded"
+            val url = "https://www.bing.com/search?q=$encoded&mkt=ar-EG&setlang=ar&cc=EG"
             val body = httpGet(url, userAgent = BROWSER_UA, accept = "text/html") ?: return
-            resultsOut.addAll(parseDuckDuckGoLiteHtml(body, rawQuery))
+            resultsOut.addAll(parseBingRanked(body, rawQuery))
         }
     }
 
@@ -151,20 +166,20 @@ object OnlineQuestionSearch {
         host: String,
         query: String,
         rawQuery: String,
-        resultsOut: MutableList<OnlineAnswer>
+        resultsOut: MutableList<RankedAnswer>
     ) {
         runCatching {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://$host/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exsentences=4&utf8=1&format=json"
+            val url = "https://$host/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exsentences=5&utf8=1&format=json"
             val body = httpGet(url, userAgent = WIKI_UA, accept = "application/json") ?: return
-            resultsOut.addAll(parseWikipediaJson(body, rawQuery))
+            resultsOut.addAll(parseWikipediaRanked(body, rawQuery))
         }
     }
 
     private fun fetchDuckDuckGoInstant(
         keywords: String,
         rawQuery: String,
-        resultsOut: MutableList<OnlineAnswer>
+        resultsOut: MutableList<RankedAnswer>
     ) {
         runCatching {
             val encoded = URLEncoder.encode(keywords, "UTF-8")
@@ -172,34 +187,33 @@ object OnlineQuestionSearch {
             val body = httpGet(url, userAgent = WIKI_UA, accept = "application/json") ?: return
             val obj = JSONObject(body)
             val directAnswer = obj.optString("Answer", "").trim()
-            if (directAnswer.isNotEmpty()) {
-                resultsOut.add(OnlineAnswer(directAnswer, "بحث"))
+            if (directAnswer.isNotEmpty() && !containsSpamMarker(directAnswer)) {
+                resultsOut.add(RankedAnswer(OnlineAnswer(directAnswer, "بحث"), isDirect = true))
             }
             val heading = obj.optString("Heading", "").trim()
             val abstractText = obj.optString("AbstractText", "").trim()
-            if (heading.isNotEmpty() || abstractText.isNotEmpty()) {
-                resultsOut.addAll(extractAnswerFromCandidate(rawQuery, heading, abstractText, "بحث"))
+            if ((heading.isNotEmpty() || abstractText.isNotEmpty()) &&
+                isRelevantCandidate(rawQuery, heading, abstractText)
+            ) {
+                val (d, f) = extractAnswerSplit(rawQuery, heading, abstractText, "بحث")
+                d.forEach { resultsOut.add(RankedAnswer(it, isDirect = true)) }
+                f.forEach { resultsOut.add(RankedAnswer(it, isDirect = false)) }
             }
         }
     }
 
     internal fun parseBingHtml(htmlBody: String, rawQuery: String): List<OnlineAnswer> {
+        val ranked = parseBingRanked(htmlBody, rawQuery)
+        return (ranked.filter { it.isDirect } + ranked.filter { !it.isDirect })
+            .map { it.item }
+            .distinctBy { CountryRepository.normalizeArabic(it.answer) }
+    }
+
+    private fun parseBingRanked(htmlBody: String, rawQuery: String): List<RankedAnswer> {
         val stripped = stripStyleAndScript(htmlBody)
         val candidates = mutableListOf<Pair<String, String>>()
 
-        // 1. Bing featured answer / knowledge boxes
-        val focusRegex = Regex(
-            "<div[^>]*class=[\"'][^\"']*(?:b_focusText(?:Large|Medium|Small)|rwrl|df_c)[^\"']*[\"'][^>]*>(.*?)</div>",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        )
-        for (m in focusRegex.findAll(stripped).take(3)) {
-            val txt = cleanHtmlText(m.groupValues[1])
-            if (txt.length >= 2) {
-                candidates.add("" to txt)
-            }
-        }
-
-        // 2. Organic web results (<li class="b_algo">)
+        // Parse ONLY structured organic <li class="b_algo"> results so sidebar fragments cannot leak
         val algoRegex = Regex(
             "<li[^>]*class=[\"'][^\"']*b_algo[^\"']*[\"'][^>]*>(.*?)</li>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
@@ -210,7 +224,10 @@ object OnlineQuestionSearch {
             "<div[^>]*class=[\"'][^\"']*b_caption[^\"']*[\"'][^>]*>(.*?)</div>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
-        val citeRegex = Regex("<(?:cite|div[^>]*class=[\"'][^\"']*b_attribution[^\"']*)[^>]*>.*?</(?:cite|div)>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val citeRegex = Regex(
+            "<(?:cite|div[^>]*class=[\"'][^\"']*b_attribution[^\"']*)[^>]*>.*?</(?:cite|div)>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
 
         for (m in algoRegex.findAll(stripped).take(6)) {
             val block = m.groupValues[1]
@@ -222,15 +239,22 @@ object OnlineQuestionSearch {
                 val capBlock = capRegex.find(block)?.groupValues?.get(1).orEmpty()
                 cleanHtmlText(citeRegex.replace(capBlock, " "))
             }
-            if (title.isNotEmpty() || snippet.isNotEmpty()) {
+            if ((title.isNotEmpty() || snippet.isNotEmpty()) && isRelevantCandidate(rawQuery, title, snippet)) {
                 candidates.add(title to snippet)
             }
         }
 
-        return rankCandidates(rawQuery, candidates, "بحث الويب")
+        return rankCandidatesTagged(rawQuery, candidates, "بحث الويب")
     }
 
     internal fun parseDuckDuckGoLiteHtml(htmlBody: String, rawQuery: String): List<OnlineAnswer> {
+        val ranked = parseDuckDuckGoLiteRanked(htmlBody, rawQuery)
+        return (ranked.filter { it.isDirect } + ranked.filter { !it.isDirect })
+            .map { it.item }
+            .distinctBy { CountryRepository.normalizeArabic(it.answer) }
+    }
+
+    private fun parseDuckDuckGoLiteRanked(htmlBody: String, rawQuery: String): List<RankedAnswer> {
         val stripped = stripStyleAndScript(htmlBody)
         val titleRegex = Regex(
             "<a[^>]*class=[\"'][^\"']*result-link[^\"']*[\"'][^>]*>(.*?)</a>",
@@ -244,13 +268,25 @@ object OnlineQuestionSearch {
         val snips = snipRegex.findAll(stripped).map { cleanHtmlText(it.groupValues[1]) }.toList()
 
         val count = maxOf(titles.size, snips.size).coerceAtMost(6)
-        val candidates = (0 until count).map { i ->
-            titles.getOrElse(i) { "" } to snips.getOrElse(i) { "" }
+        val candidates = mutableListOf<Pair<String, String>>()
+        for (i in 0 until count) {
+            val t = titles.getOrElse(i) { "" }
+            val s = snips.getOrElse(i) { "" }
+            if ((t.isNotEmpty() || s.isNotEmpty()) && isRelevantCandidate(rawQuery, t, s)) {
+                candidates.add(t to s)
+            }
         }
-        return rankCandidates(rawQuery, candidates, "بحث الويب")
+        return rankCandidatesTagged(rawQuery, candidates, "بحث الويب")
     }
 
     internal fun parseWikipediaJson(jsonBody: String, rawQuery: String): List<OnlineAnswer> {
+        val ranked = parseWikipediaRanked(jsonBody, rawQuery)
+        return (ranked.filter { it.isDirect } + ranked.filter { !it.isDirect })
+            .map { it.item }
+            .distinctBy { CountryRepository.normalizeArabic(it.answer) }
+    }
+
+    private fun parseWikipediaRanked(jsonBody: String, rawQuery: String): List<RankedAnswer> {
         val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return emptyList()
         val pagesObj = root.optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val pages = mutableListOf<Pair<Int, JSONObject>>()
@@ -270,9 +306,100 @@ object OnlineQuestionSearch {
                 continue
             }
             val extract = page.optString("extract", "").trim()
-            candidates.add(rawTitle to extract)
+            if (isRelevantCandidate(rawQuery, rawTitle, extract)) {
+                candidates.add(rawTitle to extract)
+            }
         }
-        return rankCandidates(rawQuery, candidates, "ويكيبيديا")
+        return rankCandidatesTagged(rawQuery, candidates, "ويكيبيديا")
+    }
+
+    private fun rankCandidatesTagged(
+        rawQuery: String,
+        candidates: List<Pair<String, String>>,
+        source: String
+    ): List<RankedAnswer> {
+        val tagged = mutableListOf<RankedAnswer>()
+        for ((title, snippet) in candidates) {
+            val (direct, fallback) = extractAnswerSplit(rawQuery, title, snippet, source)
+            direct.forEach { tagged.add(RankedAnswer(it, isDirect = true)) }
+            fallback.forEach { tagged.add(RankedAnswer(it, isDirect = false)) }
+        }
+        return tagged
+    }
+
+    internal fun isRelevantCandidate(rawQuery: String, rawTitle: String, rawSnippet: String): Boolean {
+        val combined = "$rawTitle $rawSnippet".trim()
+        if (combined.length < 4) return false
+        if (containsSpamMarker(combined)) return false
+
+        // Arabic queries must return Arabic-dominant results (blocks Chinese/Malay/English forum noise)
+        if (CountryRepository.isArabicText(rawQuery)) {
+            val arabicLetters = combined.count { it in '\u0600'..'\u06FF' }
+            if (arabicLetters < 6) return false
+            val snippetArabic = rawSnippet.count { it in '\u0600'..'\u06FF' }
+            val snippetNonArabicLetters = rawSnippet.count { it.isLetter() && it !in '\u0600'..'\u06FF' }
+            if (rawSnippet.isNotEmpty() && snippetArabic < 4 && snippetNonArabicLetters > 8) {
+                return false
+            }
+        }
+
+        // Verify topic overlap with the core subject of the question
+        val subjects = extractSubjectKeywords(rawQuery)
+        if (subjects.isEmpty()) return true
+
+        val normDoc = CountryRepository.normalizeArabic(combined)
+        val docWords = normDoc.split(Regex("[\\s؟?!.,،:;\"'()\\[\\]{}\\-_/]+")).filter { it.length >= 2 }
+        var hits = 0
+        for (kw in subjects) {
+            val matched = normDoc.contains(kw) || (kw.length >= 4 && docWords.any { dw ->
+                dw.length >= 3 && editDistanceAtMostOne(kw, dw)
+            })
+            if (matched) hits++
+        }
+        return if (subjects.size == 1) hits >= 1 else (hits * 2 >= subjects.size && hits >= 1)
+    }
+
+    private fun extractSubjectKeywords(rawQuery: String): List<String> {
+        return CountryRepository.normalizeArabic(rawQuery)
+            .replace(Regex("[؟?!.,،:;\"'()\\[\\]{}]"), " ")
+            .split(Regex("\\s+"))
+            .filter { tok ->
+                tok.length >= 2 && tok !in QUESTION_FILLERS && tok !in METRIC_STOP_WORDS
+            }
+            .distinct()
+    }
+
+    private fun containsSpamMarker(text: String): Boolean {
+        val lower = text.lowercase()
+        return SPAM_OR_NAV_MARKERS.any { lower.contains(it) }
+    }
+
+    private fun editDistanceAtMostOne(a: String, b: String): Boolean {
+        val diff = kotlin.math.abs(a.length - b.length)
+        if (diff > 1) return false
+        if (a == b) return true
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                edits++
+                if (edits > 1) return false
+                when {
+                    a.length > b.length -> i++
+                    b.length > a.length -> j++
+                    else -> {
+                        i++
+                        j++
+                    }
+                }
+            }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits <= 1
     }
 
     private fun rankCandidates(
@@ -317,9 +444,9 @@ object OnlineQuestionSearch {
         val asksWhen = normQ.contains("متي") || normQ.contains("امتي") ||
             normQ.contains("تاريخ") || normQ.contains("اي عام") || normQ.contains("اي سنه")
         val asksYearOrAge = normQ.contains("عمر") || normQ.contains("عام") || normQ.contains("سنه") || normQ.contains("سنوات")
+        val asksLengthOrHeight = normQ.contains("طول") || normQ.contains("ارتفاع") || normQ.contains("عمق") || normQ.contains("عرض")
         val asksMeasurement = !asksWhen && (
-            normQ.contains("طول") || normQ.contains("ارتفاع") || normQ.contains("عمق") ||
-                normQ.contains("عرض") || normQ.contains("مساحه") || normQ.contains("وزن") ||
+            asksLengthOrHeight || normQ.contains("مساحه") || normQ.contains("وزن") ||
                 normQ.contains("كتله") || normQ.contains("سرعه") || normQ.contains("درجه") ||
                 normQ.contains("عمر") || normQ.contains("كم ") || normQ.contains("كم") ||
                 normQ.contains("كام") || normQ.contains("عدد") || normQ.contains("يبلغ") ||
@@ -334,7 +461,7 @@ object OnlineQuestionSearch {
         val direct = mutableListOf<OnlineAnswer>()
         val fallback = mutableListOf<OnlineAnswer>()
 
-        // 1. Measurements / Counts ("ما هو طول برج ايفيل" -> "324 متراً", "كم عدد اسنان" -> "32 سناً")
+        // 1. Measurements / Counts ("ما هو ارتفاع برج ايفيل" -> "324 م" / "330 متراً")
         if (asksMeasurement && cleanSnippet.isNotEmpty()) {
             for (m in NUMBER_UNIT_REGEX.findAll(cleanSnippet)) {
                 val hit = m.groupValues[1].trim()
@@ -342,6 +469,10 @@ object OnlineQuestionSearch {
                 val isYearUnit = normHit.endsWith(" عام") || normHit.endsWith(" عاما") ||
                     normHit.endsWith(" سنه") || normHit.endsWith(" سنوات")
                 if (!asksYearOrAge && isYearUnit) continue
+                if (normHit.endsWith(" م")) {
+                    val numVal = hit.substringBefore(" ").replace(",", "").toDoubleOrNull()
+                    if (!asksLengthOrHeight || (numVal != null && numVal in 1000.0..2150.0)) continue
+                }
                 direct.add(OnlineAnswer(hit, source))
                 break
             }
@@ -376,7 +507,7 @@ object OnlineQuestionSearch {
             direct.add(OnlineAnswer(cleanTitle, source))
         }
 
-        // 4. For non-echoing encyclopedic titles (e.g. "ما هي عاصمة كينيا" -> title "نيروبي - ويكيبيديا")
+        // 4. Non-echoing encyclopedic entity titles (e.g. "ما هي عاصمة كينيا" -> title "نيروبي - ويكيبيديا")
         val isWikiEntityTitle = rawTitle.contains("ويكيبيديا") || rawTitle.contains("Wikipedia")
         if (!asksMeasurement && !asksWhen && !asksWho && isWikiEntityTitle &&
             cleanTitle.isNotEmpty() &&
@@ -413,11 +544,10 @@ object OnlineQuestionSearch {
         val sentences = snippet
             .split(Regex("(?<!\\d)\\.(?!\\d)|[。\n؟!؛]"))
             .map { it.trim() }
-            .filter { it.length >= 6 && !isMetaFillerSentence(it) }
+            .filter { it.length >= 6 && !isMetaFillerSentence(it) && !containsSpamMarker(it) }
 
         if (sentences.isEmpty()) return ""
 
-        // Prefer the sentence containing numbers (if measurement) or highest keyword match
         val bestSentence = sentences.maxByOrNull { sent ->
             val normS = CountryRepository.normalizeArabic(sent)
             var score = queryKeywords.count { normS.contains(it) } * 10
@@ -427,7 +557,6 @@ object OnlineQuestionSearch {
 
         if (bestSentence.length <= 78) return bestSentence
 
-        // Split long sentence into natural comma clauses fitting neatly in the keyboard bar
         val parts = bestSentence.split('،').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isNotEmpty()) {
             val sb = StringBuilder()
@@ -492,7 +621,9 @@ object OnlineQuestionSearch {
         val queryWords = normQuery.split(' ').filter { it.length >= 2 && it !in QUESTION_FILLERS }
         if (titleWords.isEmpty()) return true
         val overlap = titleWords.count { tw ->
-            queryWords.any { qw -> tw == qw || (tw.length >= 4 && (qw.contains(tw) || tw.contains(qw))) }
+            queryWords.any { qw ->
+                tw == qw || (tw.length >= 4 && (qw.contains(tw) || tw.contains(qw) || editDistanceAtMostOne(tw, qw)))
+            }
         }
         return overlap * 100 >= titleWords.size * 70
     }
@@ -503,7 +634,6 @@ object OnlineQuestionSearch {
             .replace(Regex("\\([^)]{0,60}(?:بالإنجليزية|بالفرنسية|تلفظ|اسمع|نطق|لاتينية)[^)]*\\)"), "")
             .replace(WHITESPACE_REGEX, " ")
             .trim()
-        // Drop trailing "..." or "…" ellipsis fragments cleanly
         text = text.removeSuffix("...").removeSuffix("…").trim()
         return text
     }
@@ -550,7 +680,7 @@ object OnlineQuestionSearch {
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept", accept)
-            conn.setRequestProperty("Accept-Language", "ar,en;q=0.9")
+            conn.setRequestProperty("Accept-Language", "ar-EG,ar;q=0.9,en;q=0.7")
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
