@@ -10,8 +10,11 @@ final class KeyboardViewController: UIInputViewController {
     private var currentPage: LayoutPage = .arabic
     private var isShiftOn = false
     private var isSettingsOpen = false
+    private var isClipboardOpen = false
+    private var clipboardPasteAsSplit = false
     private var isSentenceBufferOpen = false
     private var isGameCommandOpen = false
+    private var isInternalEdit = false
 
     private var sentenceBuffer = ""
     private var gameCommandBuffer = ""
@@ -34,7 +37,10 @@ final class KeyboardViewController: UIInputViewController {
     private let keysStack = UIStackView()
     private let settingsScroll = UIScrollView()
     private let settingsStack = UIStackView()
+    private let clipboardScroll = UIScrollView()
+    private let clipboardStack = UIStackView()
     private let systemBar = UIStackView()
+    private let clipboardButton = UIButton(type: .system)
     private let modeStatusButton = UIButton(type: .system)
 
     private var deleteStartTimer: Timer?
@@ -57,6 +63,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         updateHeightConstraint()
+        syncSystemClipboardToHistory()
         if let voiceText = prefs.pendingVoiceText, !voiceText.isEmpty {
             prefs.pendingVoiceText = nil
             handleVoiceResult(voiceText)
@@ -65,6 +72,13 @@ final class KeyboardViewController: UIInputViewController {
             refreshUnscrambleFromClipboard(force: false)
         }
         rebuildKeys()
+        updateTopBar()
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        guard !isInternalEdit else { return }
+        validateComposingBuffersAgainstCursor()
         updateTopBar()
     }
 
@@ -129,7 +143,23 @@ final class KeyboardViewController: UIInputViewController {
         ])
         root.addArrangedSubview(settingsScroll)
 
-        // Bottom iOS System Bar: [🌐] [Mode Pill] [🎙️]
+        // In-Keyboard Clipboard Panel
+        clipboardScroll.isHidden = true
+        clipboardScroll.showsVerticalScrollIndicator = true
+        clipboardStack.axis = .vertical
+        clipboardStack.spacing = 6
+        clipboardStack.translatesAutoresizingMaskIntoConstraints = false
+        clipboardScroll.addSubview(clipboardStack)
+        NSLayoutConstraint.activate([
+            clipboardStack.leadingAnchor.constraint(equalTo: clipboardScroll.leadingAnchor, constant: 4),
+            clipboardStack.trailingAnchor.constraint(equalTo: clipboardScroll.trailingAnchor, constant: -4),
+            clipboardStack.topAnchor.constraint(equalTo: clipboardScroll.topAnchor, constant: 4),
+            clipboardStack.bottomAnchor.constraint(equalTo: clipboardScroll.bottomAnchor, constant: -4),
+            clipboardStack.widthAnchor.constraint(equalTo: clipboardScroll.widthAnchor, constant: -8)
+        ])
+        root.addArrangedSubview(clipboardScroll)
+
+        // Bottom iOS System Bar: [🌐] [📋] [Mode Pill] [🎙️]
         systemBar.axis = .horizontal
         systemBar.alignment = .center
         systemBar.distribution = .equalCentering
@@ -140,6 +170,14 @@ final class KeyboardViewController: UIInputViewController {
         globeBtn.titleLabel?.font = .systemFont(ofSize: 22)
         globeBtn.tintColor = .white
         globeBtn.addTarget(self, action: #selector(onGlobeTapped), for: .touchUpInside)
+
+        clipboardButton.setTitle("📋", for: .normal)
+        clipboardButton.titleLabel?.font = .systemFont(ofSize: 18)
+        clipboardButton.tintColor = .white
+        clipboardButton.backgroundColor = keyFnBg
+        clipboardButton.layer.cornerRadius = 12
+        clipboardButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        clipboardButton.addTarget(self, action: #selector(onClipboardPanelTapped), for: .touchUpInside)
 
         modeStatusButton.setTitleColor(.white, for: .normal)
         modeStatusButton.titleLabel?.font = .boldSystemFont(ofSize: 13)
@@ -155,6 +193,7 @@ final class KeyboardViewController: UIInputViewController {
         micBtn.addTarget(self, action: #selector(onMicTapped), for: .touchUpInside)
 
         systemBar.addArrangedSubview(globeBtn)
+        systemBar.addArrangedSubview(clipboardButton)
         systemBar.addArrangedSubview(modeStatusButton)
         systemBar.addArrangedSubview(micBtn)
         root.addArrangedSubview(systemBar)
@@ -180,12 +219,32 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func onSettingsToggleTapped() {
         isSettingsOpen.toggle()
-        keysStack.isHidden = isSettingsOpen
+        if isSettingsOpen { isClipboardOpen = false }
+        updatePanelVisibility()
+        updateTopBar()
+    }
+
+    @objc private func onClipboardPanelTapped() {
+        isClipboardOpen.toggle()
+        if isClipboardOpen {
+            isSettingsOpen = false
+            clipboardPasteAsSplit = (prefs.mode == .split)
+            syncSystemClipboardToHistory()
+        }
+        updatePanelVisibility()
+        updateTopBar()
+    }
+
+    private func updatePanelVisibility() {
+        keysStack.isHidden = isSettingsOpen || isClipboardOpen
         settingsScroll.isHidden = !isSettingsOpen
+        clipboardScroll.isHidden = !isClipboardOpen
+        clipboardButton.backgroundColor = isClipboardOpen ? .systemBlue : keyFnBg
         if isSettingsOpen {
             rebuildSettingsPanel()
+        } else if isClipboardOpen {
+            rebuildClipboardPanel()
         }
-        updateTopBar()
     }
 
     @objc private func onMicTapped() {
@@ -485,6 +544,25 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Core Input Handling
 
+    private func validateComposingBuffersAgainstCursor() {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let afterFirst = textDocumentProxy.documentContextAfterInput?.first
+        let insideWord = afterFirst?.isLetter == true || afterFirst?.isNumber == true
+
+        if !capitalComposingBuffer.isEmpty && (!before.hasSuffix(capitalComposingBuffer) || insideWord) {
+            capitalComposingBuffer = ""
+        }
+        if !normalComposingBuffer.isEmpty && (!before.hasSuffix(normalComposingBuffer) || insideWord) {
+            normalComposingBuffer = ""
+        }
+        if !gameLetterBuffer.isEmpty && (!before.hasSuffix(gameLetterBuffer) || insideWord) {
+            gameLetterBuffer = ""
+        }
+        if !unscrambleBuffer.isEmpty && (!before.hasSuffix(unscrambleBuffer) || insideWord) {
+            unscrambleBuffer = ""
+        }
+    }
+
     private func handleCharacterKey(_ text: String) {
         if prefs.mode == .split && isSentenceBufferOpen {
             sentenceBuffer.append(text)
@@ -502,6 +580,10 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
         }
+
+        isInternalEdit = true
+        defer { isInternalEdit = false }
+        validateComposingBuffersAgainstCursor()
 
         switch prefs.mode {
         case .split:
@@ -551,8 +633,13 @@ final class KeyboardViewController: UIInputViewController {
         case .normal:
             if text.allSatisfy({ $0.isLetter || $0 == "'" }) {
                 lastAutoCorrectUndo = nil
-                normalComposingBuffer.append(text)
-                textDocumentProxy.insertText(text)
+                let afterFirst = textDocumentProxy.documentContextAfterInput?.first
+                if afterFirst?.isLetter == true && normalComposingBuffer.isEmpty {
+                    textDocumentProxy.insertText(text)
+                } else {
+                    normalComposingBuffer.append(text)
+                    textDocumentProxy.insertText(text)
+                }
             } else {
                 commitNormalWithAutoCorrect(trailingText: text)
             }
@@ -560,20 +647,35 @@ final class KeyboardViewController: UIInputViewController {
         updateTopBar()
     }
 
+    private func previousWordBeforeCurrentBuffer(length: Int) -> String? {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        guard before.count > length else { return nil }
+        let prefix = String(before.dropLast(length)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).last.map(String.init)
+    }
+
     private func commitNormalWithAutoCorrect(trailingText: String) {
+        validateComposingBuffersAgainstCursor()
         var word = normalComposingBuffer
+        let prevWord = previousWordBeforeCurrentBuffer(length: word.count)
         normalComposingBuffer = ""
-        if word.isEmpty, trailingText == " ", let before = textDocumentProxy.documentContextBeforeInput {
+        let afterFirst = textDocumentProxy.documentContextAfterInput?.first
+        let insideWord = afterFirst?.isLetter == true
+        if word.isEmpty, trailingText == " ", !insideWord, let before = textDocumentProxy.documentContextBeforeInput {
             let tail = before.reversed().prefix(while: { $0.isLetter || $0 == "'" })
             word = String(tail.reversed())
         }
-        if prefs.autoCorrectEnabled, word.count >= 2, let corrected = AutoCorrector.autoCorrectWord(word), corrected != word {
+        if prefs.autoCorrectEnabled, !insideWord, word.count >= 2, let corrected = AutoCorrector.autoCorrectWord(word), corrected != word {
             deleteChars(word.count)
             textDocumentProxy.insertText(corrected + trailingText)
             lastAutoCorrectUndo = (word, corrected + trailingText)
             statusMessage = "✓ \(word) ← \(corrected)"
+            AutoCorrector.recordBigram(previousWord: prevWord, nextWord: corrected)
         } else {
             textDocumentProxy.insertText(trailingText)
+            if !word.isEmpty {
+                AutoCorrector.recordBigram(previousWord: prevWord, nextWord: word)
+            }
         }
     }
 
@@ -658,6 +760,9 @@ final class KeyboardViewController: UIInputViewController {
             updateTopBar()
             return
         }
+        isInternalEdit = true
+        defer { isInternalEdit = false }
+        validateComposingBuffersAgainstCursor()
         if !capitalComposingBuffer.isEmpty { capitalComposingBuffer.removeLast() }
         if !normalComposingBuffer.isEmpty { normalComposingBuffer.removeLast() }
         if !gameLetterBuffer.isEmpty { gameLetterBuffer.removeLast() }
@@ -763,11 +868,94 @@ final class KeyboardViewController: UIInputViewController {
         unscrambleBuffer = ""
     }
 
+    private func syncSystemClipboardToHistory() {
+        guard let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !clip.isEmpty else { return }
+        prefs.addClipboardItem(clip)
+    }
+
     private func refreshUnscrambleFromClipboard(force: Bool) {
+        syncSystemClipboardToHistory()
         guard let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty else { return }
         if !force && clip == lastAutoSolvedClipboard { return }
         lastAutoSolvedClipboard = clip
         clipboardAutoSolutions = UnscramblerEngine.shared.solve(clip, maxResults: 12, wordCountFilter: prefs.unscrambleWordCountFilter)
+    }
+
+    private func rebuildClipboardPanel() {
+        clipboardStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        syncSystemClipboardToHistory()
+        let items = prefs.getClipboardHistory()
+
+        let header = makeSettingsRow([
+            ("📋 الحافظة (\(items.count))", false, {}),
+            (clipboardPasteAsSplit ? "✂ لصق مفكك" : "📄 لصق عادي", clipboardPasteAsSplit, { [weak self] in
+                self?.clipboardPasteAsSplit.toggle()
+                self?.rebuildClipboardPanel()
+            }),
+            ("🗑 مسح", false, { [weak self] in
+                self?.prefs.clearClipboardHistory()
+                self?.rebuildClipboardPanel()
+            }),
+            ("✓ رجوع", true, { [weak self] in
+                self?.isClipboardOpen = false
+                self?.updatePanelVisibility()
+                self?.updateTopBar()
+            })
+        ])
+        clipboardStack.addArrangedSubview(header)
+
+        if items.isEmpty {
+            let emptyLbl = UILabel()
+            emptyLbl.text = "الحافظة فارغة — انسخ أي نص وسيظهر هنا فوراً"
+            emptyLbl.textColor = .lightGray
+            emptyLbl.font = .systemFont(ofSize: 13)
+            emptyLbl.textAlignment = .center
+            emptyLbl.numberOfLines = 2
+            clipboardStack.addArrangedSubview(emptyLbl)
+            return
+        }
+
+        for (idx, item) in items.enumerated() {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = 6
+
+            let pasteBtn = ActionButton(title: item, onTap: { [weak self] in
+                guard let self else { return }
+                self.isInternalEdit = true
+                defer { self.isInternalEdit = false }
+                let toInsert = self.clipboardPasteAsSplit
+                    ? TextSplitter.splitText(self.prefs.autoCorrectEnabled ? AutoCorrector.autoCorrectSentence(item) : item, wordSpacingMode: self.prefs.wordSpacingMode)
+                    : item
+                self.textDocumentProxy.insertText(toInsert)
+                self.isClipboardOpen = false
+                self.updatePanelVisibility()
+                self.updateTopBar()
+            })
+            pasteBtn.setTitleColor(.white, for: .normal)
+            pasteBtn.titleLabel?.font = .systemFont(ofSize: 13)
+            pasteBtn.titleLabel?.lineBreakMode = .byTruncatingTail
+            pasteBtn.contentHorizontalAlignment = .right
+            pasteBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+            pasteBtn.backgroundColor = keyLetterBg
+            pasteBtn.layer.cornerRadius = 8
+            pasteBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            row.addArrangedSubview(pasteBtn)
+
+            let delBtn = ActionButton(title: "✕", onTap: { [weak self] in
+                self?.prefs.removeClipboardItem(at: idx)
+                self?.rebuildClipboardPanel()
+            })
+            delBtn.setTitleColor(.white, for: .normal)
+            delBtn.backgroundColor = keyFnBg
+            delBtn.layer.cornerRadius = 8
+            delBtn.widthAnchor.constraint(equalToConstant: 38).isActive = true
+            delBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            row.addArrangedSubview(delBtn)
+
+            clipboardStack.addArrangedSubview(row)
+        }
     }
 
     // MARK: - Top Bar & Settings Panel
@@ -791,13 +979,25 @@ final class KeyboardViewController: UIInputViewController {
                     self?.sentenceBuffer = ""
                     self?.updateTopBar()
                 }
+                if let last = sentenceBuffer.last, last.isWhitespace {
+                    let nextWords = AutoCorrector.predictNextWords(sentenceBuffer, preferEnglish: currentPage == .english, maxSuggestions: 4)
+                    for nw in nextWords {
+                        addTopChip(nw, bg: keyFnBg) { [weak self] in
+                            guard let self else { return }
+                            let prev = self.sentenceBuffer.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: { $0.isWhitespace }).last.map(String.init)
+                            AutoCorrector.recordBigram(previousWord: prev, nextWord: nw)
+                            self.sentenceBuffer.append(nw + " ")
+                            self.updateTopBar()
+                        }
+                    }
+                }
                 addTopLabel(sentenceBuffer.isEmpty ? "اكتب جملة عادية..." : sentenceBuffer)
             } else {
                 addTopChip("📝 جملة", bg: .systemTeal) { [weak self] in
                     self?.isSentenceBufferOpen = true
                     self?.isSettingsOpen = false
-                    self?.keysStack.isHidden = false
-                    self?.settingsScroll.isHidden = true
+                    self?.isClipboardOpen = false
+                    self?.updatePanelVisibility()
                     self?.updateTopBar()
                 }
                 addTopChip("📋 الحافظة", bg: keyFnBg) { [weak self] in
@@ -846,8 +1046,8 @@ final class KeyboardViewController: UIInputViewController {
                 addTopChip("✍️ طلب حر", bg: .systemPurple) { [weak self] in
                     self?.isGameCommandOpen = true
                     self?.isSettingsOpen = false
-                    self?.keysStack.isHidden = false
-                    self?.settingsScroll.isHidden = true
+                    self?.isClipboardOpen = false
+                    self?.updatePanelVisibility()
                     self?.updateTopBar()
                 }
                 addTopLabel("اكتب حرفاً عربياً")
@@ -901,16 +1101,34 @@ final class KeyboardViewController: UIInputViewController {
                 for sug in res.suggestions {
                     addTopChip(sug, bg: keyFnBg) { [weak self] in
                         guard let self else { return }
+                        self.isInternalEdit = true
+                        defer { self.isInternalEdit = false }
+                        let prev = self.previousWordBeforeCurrentBuffer(length: self.normalComposingBuffer.count)
                         self.deleteChars(self.normalComposingBuffer.count)
                         self.textDocumentProxy.insertText(sug + " ")
+                        AutoCorrector.recordBigram(previousWord: prev, nextWord: sug)
                         self.normalComposingBuffer = ""
                         self.updateTopBar()
                     }
                 }
             } else {
-                for word in ["يا", "أنا", "ما"] {
-                    addTopChip(word, bg: .clear) { [weak self] in
-                        self?.textDocumentProxy.insertText(word + " ")
+                let beforeCursor = textDocumentProxy.documentContextBeforeInput ?? ""
+                let nextWords = AutoCorrector.predictNextWords(
+                    beforeCursor,
+                    preferEnglish: currentPage == .english,
+                    maxSuggestions: 5
+                )
+                let needLeadingSpace = !beforeCursor.isEmpty && !(beforeCursor.last?.isWhitespace ?? true)
+                let prevTok = beforeCursor.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).last.map(String.init)
+                for word in nextWords {
+                    addTopChip(word, bg: keyFnBg) { [weak self] in
+                        guard let self else { return }
+                        self.isInternalEdit = true
+                        defer { self.isInternalEdit = false }
+                        self.textDocumentProxy.insertText((needLeadingSpace ? " " : "") + word + " ")
+                        AutoCorrector.recordBigram(previousWord: prevTok, nextWord: word)
+                        self.updateTopBar()
                     }
                 }
             }
@@ -1014,8 +1232,8 @@ final class KeyboardViewController: UIInputViewController {
         if mode == .calculator {
             currentPage = .numbers
             isSettingsOpen = false
-            keysStack.isHidden = false
-            settingsScroll.isHidden = true
+            isClipboardOpen = false
+            updatePanelVisibility()
             rebuildKeys()
         } else {
             if mode == .unscramble { refreshUnscrambleFromClipboard(force: false) }

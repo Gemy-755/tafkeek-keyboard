@@ -179,8 +179,49 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putString(KEY_KEYBOARD_LANG, value).apply()
         }
 
+    fun getClipboardHistory(): List<String> {
+        val raw = prefs.getString(KEY_CLIPBOARD_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addClipboardItem(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val list = getClipboardHistory().toMutableList()
+        list.remove(clean)
+        list.add(0, clean)
+        saveClipboardHistory(list.take(MAX_CLIPBOARD_ITEMS))
+    }
+
+    fun removeClipboardItem(index: Int) {
+        val list = getClipboardHistory().toMutableList()
+        if (index in list.indices) {
+            list.removeAt(index)
+            saveClipboardHistory(list)
+        }
+    }
+
+    fun clearClipboardHistory() {
+        prefs.edit().remove(KEY_CLIPBOARD_HISTORY).apply()
+    }
+
+    private fun saveClipboardHistory(items: List<String>) {
+        val arr = org.json.JSONArray()
+        items.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_CLIPBOARD_HISTORY, arr.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "tafkeek_keyboard_prefs"
+        private const val MAX_CLIPBOARD_ITEMS = 20
         private const val KEY_MODE = "keyboard_mode"
         private const val KEY_THEME = "keyboard_theme"
         private const val KEY_KEYBOARD_SIZE = "keyboard_size"
@@ -197,5 +238,6 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_VOICE_LANG = "voice_language"
         private const val KEY_VIBRATION = "vibration_enabled"
         private const val KEY_KEYBOARD_LANG = "keyboard_language"
+        private const val KEY_CLIPBOARD_HISTORY = "clipboard_history_json"
     }
 }

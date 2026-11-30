@@ -23,10 +23,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import com.tafkeek.keyboard.MainActivity
 import com.tafkeek.keyboard.core.AutoCorrector
@@ -72,8 +74,11 @@ class TafkeekInputMethodService : InputMethodService() {
     private var currentPage: LayoutPage = LayoutPage.ARABIC
     private var isShiftOn: Boolean = false
     private var isSettingsPanelOpen: Boolean = false
+    private var isClipboardPanelOpen: Boolean = false
+    private var clipboardPasteAsSplit: Boolean = false
     private var isSentenceBufferOpen: Boolean = false
     private var isGameCommandOpen: Boolean = false
+    private var isInternalEdit: Boolean = false
 
     private val sentenceBuffer = StringBuilder()
     private val gameCommandBuffer = StringBuilder()
@@ -85,6 +90,10 @@ class TafkeekInputMethodService : InputMethodService() {
     private var lastAutoSolvedClipboardText: String? = null
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        syncSystemClipboardToHistory()
+        if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
+            rebuildClipboardPanel()
+        }
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = true)
         }
@@ -98,11 +107,14 @@ class TafkeekInputMethodService : InputMethodService() {
     private lateinit var rootContainer: LinearLayout
     private lateinit var settingsToggleBtn: TextView
     private lateinit var quickLangTopBtn: TextView
+    private lateinit var clipboardTopBtn: TextView
     private lateinit var voiceBtn: TextView
     private lateinit var contextScrollView: HorizontalScrollView
     private lateinit var contextBarContent: LinearLayout
     private lateinit var keysContainer: LinearLayout
     private lateinit var settingsPanelContainer: LinearLayout
+    private lateinit var clipboardScrollContainer: ScrollView
+    private lateinit var clipboardPanelContainer: LinearLayout
 
     private var deleteRepeatRunnable: Runnable? = null
 
@@ -196,6 +208,9 @@ class TafkeekInputMethodService : InputMethodService() {
             setOnClickListener {
                 vibrateKey()
                 isSettingsPanelOpen = !isSettingsPanelOpen
+                if (isSettingsPanelOpen) {
+                    isClipboardPanelOpen = false
+                }
                 renderBodyVisibility()
                 updateTopBarAndSuggestions()
             }
@@ -209,6 +224,25 @@ class TafkeekInputMethodService : InputMethodService() {
             setOnClickListener {
                 vibrateKey()
                 toggleKeyboardLanguage()
+            }
+        }
+
+        clipboardTopBtn = TextView(this).apply {
+            text = "📋"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            setOnClickListener {
+                vibrateKey()
+                isClipboardPanelOpen = !isClipboardPanelOpen
+                if (isClipboardPanelOpen) {
+                    isSettingsPanelOpen = false
+                    clipboardPasteAsSplit = (prefs.mode == KeyboardMode.SPLIT)
+                    syncSystemClipboardToHistory()
+                }
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
             }
         }
 
@@ -247,6 +281,12 @@ class TafkeekInputMethodService : InputMethodService() {
         topBar.addView(
             quickLangTopBtn,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
+                setMargins(0, 0, dp(3), 0)
+            }
+        )
+        topBar.addView(
+            clipboardTopBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
                 setMargins(0, 0, dp(4), 0)
             }
         )
@@ -274,6 +314,19 @@ class TafkeekInputMethodService : InputMethodService() {
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
 
+        clipboardPanelContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+        clipboardScrollContainer = ScrollView(this).apply {
+            visibility = View.GONE
+            addView(
+                clipboardPanelContainer,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+        }
+
         rootContainer.addView(
             topBar,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -285,6 +338,10 @@ class TafkeekInputMethodService : InputMethodService() {
         rootContainer.addView(
             settingsPanelContainer,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        rootContainer.addView(
+            clipboardScrollContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp((prefs.keyboardSize.rowHeightDp * 4) + 18))
         )
 
         applyThemeChrome()
@@ -300,12 +357,15 @@ class TafkeekInputMethodService : InputMethodService() {
         capitalComposingBuffer.clear()
         normalComposingBuffer.clear()
         gameLetterBuffer.clear()
+        unscrambleBuffer.clear()
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
         statusMessage = ""
         isSettingsPanelOpen = false
+        isClipboardPanelOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
+        syncSystemClipboardToHistory()
         if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
         }
@@ -314,6 +374,33 @@ class TafkeekInputMethodService : InputMethodService() {
             rebuildKeys()
             rebuildSettingsPanel()
             renderBodyVisibility()
+            updateTopBarAndSuggestions()
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (isInternalEdit) return
+        val hasActiveBuffer = capitalComposingBuffer.isNotEmpty() ||
+            normalComposingBuffer.isNotEmpty() ||
+            gameLetterBuffer.isNotEmpty() ||
+            unscrambleBuffer.isNotEmpty()
+        if (hasActiveBuffer) {
+            val atComposingEnd = candidatesStart >= 0 &&
+                newSelStart == candidatesEnd &&
+                newSelEnd == candidatesEnd
+            if (!atComposingEnd) {
+                detachComposingBuffersAtCursor()
+            }
+        }
+        if (::contextBarContent.isInitialized) {
             updateTopBarAndSuggestions()
         }
     }
@@ -352,13 +439,189 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun renderBodyVisibility() {
-        if (isSettingsPanelOpen) {
-            rebuildSettingsPanel()
-            keysContainer.visibility = View.GONE
-            settingsPanelContainer.visibility = View.VISIBLE
-        } else {
-            settingsPanelContainer.visibility = View.GONE
-            keysContainer.visibility = View.VISIBLE
+        if (::clipboardScrollContainer.isInitialized) {
+            val targetH = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
+            if (clipboardScrollContainer.layoutParams?.height != targetH) {
+                clipboardScrollContainer.layoutParams?.height = targetH
+                clipboardScrollContainer.requestLayout()
+            }
+        }
+        when {
+            isSettingsPanelOpen -> {
+                rebuildSettingsPanel()
+                keysContainer.visibility = View.GONE
+                clipboardScrollContainer.visibility = View.GONE
+                settingsPanelContainer.visibility = View.VISIBLE
+            }
+            isClipboardPanelOpen -> {
+                rebuildClipboardPanel()
+                keysContainer.visibility = View.GONE
+                settingsPanelContainer.visibility = View.GONE
+                clipboardScrollContainer.visibility = View.VISIBLE
+            }
+            else -> {
+                settingsPanelContainer.visibility = View.GONE
+                clipboardScrollContainer.visibility = View.GONE
+                keysContainer.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun syncSystemClipboardToHistory() {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isNotEmpty()) {
+            prefs.addClipboardItem(clipText)
+        }
+    }
+
+    private fun rebuildClipboardPanel() {
+        clipboardPanelContainer.removeAllViews()
+        syncSystemClipboardToHistory()
+        val items = prefs.getClipboardHistory()
+        val p = palette()
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerRow.addView(
+            TextView(this).apply {
+                text = "📋 الحافظة (${items.size})"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.DEFAULT_BOLD
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        headerRow.addView(
+            panelChoiceButton(
+                if (clipboardPasteAsSplit) "✂ لصق مفكك" else "📄 لصق عادي",
+                clipboardPasteAsSplit,
+                "#0F766E"
+            ) {
+                vibrateKey()
+                clipboardPasteAsSplit = !clipboardPasteAsSplit
+                rebuildClipboardPanel()
+            }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+        )
+        if (items.isNotEmpty()) {
+            headerRow.addView(
+                panelChoiceButton("🗑 مسح", false, "#991B1B") {
+                    vibrateKey()
+                    prefs.clearClipboardHistory()
+                    rebuildClipboardPanel()
+                }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(0, 0, dp(4), 0)
+                }
+            )
+        }
+        headerRow.addView(
+            panelChoiceButton("✓ رجوع", true, "#2563EB") {
+                vibrateKey()
+                isClipboardPanelOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        clipboardPanelContainer.addView(headerRow, panelRowParams())
+
+        if (items.isEmpty()) {
+            clipboardPanelContainer.addView(
+                TextView(this).apply {
+                    text = "الحافظة فارغة — انسخ أي نص من أي تطبيق وسيظهر هنا فوراً"
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#9AA0A6"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setPadding(dp(12), dp(28), dp(12), dp(28))
+                },
+                panelRowParams()
+            )
+            return
+        }
+
+        items.forEachIndexed { idx, clipItem ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = keyDrawable(p.keyBg, cornerDp = 10, strokeHex = p.keyStroke ?: "#383A3E")
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+            }
+
+            val previewView = TextView(this).apply {
+                text = clipItem
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    vibrateKey()
+                    val ic = currentInputConnection
+                    if (ic != null) {
+                        detachComposingBuffersAtCursor()
+                        val toInsert = if (clipboardPasteAsSplit) {
+                            val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clipItem) else clipItem
+                            TextSplitter.splitText(processed, prefs.wordSpacingMode)
+                        } else {
+                            clipItem
+                        }
+                        withInternalEdit { ic.commitText(toInsert, 1) }
+                        statusMessage = if (clipboardPasteAsSplit) "✅ تم لصق وتفكيك النص" else "✅ تم اللصق من الحافظة"
+                    }
+                    isClipboardPanelOpen = false
+                    renderBodyVisibility()
+                    updateTopBarAndSuggestions()
+                }
+            }
+            row.addView(previewView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+                row.addView(
+                    panelChoiceButton("🧩", true, "#059669") {
+                        vibrateKey()
+                        val sols = UnscramblerEngine.solve(
+                            clipItem,
+                            maxResults = 12,
+                            wordCountFilter = prefs.unscrambleWordCountFilter
+                        )
+                        lastAutoSolvedClipboardText = clipItem
+                        clipboardAutoSolutions = sols
+                        isClipboardPanelOpen = false
+                        renderBodyVisibility()
+                        if (sols.isNotEmpty()) {
+                            statusMessage = "🧩 اختر الحل من الشريط"
+                        } else {
+                            unscrambleBuffer.clear()
+                            unscrambleBuffer.append(clipItem)
+                            withInternalEdit { currentInputConnection?.setComposingText(clipItem, 1) }
+                            statusMessage = "لم أجد حلاً لـ: $clipItem"
+                        }
+                        updateTopBarAndSuggestions()
+                    }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(dp(4), 0, 0, 0)
+                    }
+                )
+            }
+
+            row.addView(
+                panelChoiceButton("✕", false, "#475569") {
+                    vibrateKey()
+                    prefs.removeClipboardItem(idx)
+                    rebuildClipboardPanel()
+                }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(4), 0, 0, 0)
+                }
+            )
+
+            clipboardPanelContainer.addView(row, panelRowParams())
         }
     }
 
@@ -367,6 +630,7 @@ class TafkeekInputMethodService : InputMethodService() {
         commitPendingBuffersRaw()
         isSentenceBufferOpen = false
         isGameCommandOpen = false
+        isClipboardPanelOpen = false
         sentenceBuffer.clear()
         gameCommandBuffer.clear()
         lastCapitalUndo = null
@@ -825,6 +1089,45 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
+    private inline fun withInternalEdit(block: () -> Unit) {
+        isInternalEdit = true
+        try {
+            block()
+        } finally {
+            isInternalEdit = false
+        }
+    }
+
+    private fun detachComposingBuffersAtCursor() {
+        withInternalEdit {
+            currentInputConnection?.finishComposingText()
+        }
+        capitalComposingBuffer.clear()
+        normalComposingBuffer.clear()
+        gameLetterBuffer.clear()
+        unscrambleBuffer.clear()
+    }
+
+    private fun verifyComposingBufferAtCursor(ic: InputConnection, buffer: StringBuilder): Boolean {
+        if (buffer.isEmpty()) return false
+        val before = ic.getTextBeforeCursor(buffer.length, 0)?.toString().orEmpty()
+        val afterChar = ic.getTextAfterCursor(1, 0)?.firstOrNull()
+        val insideWord = afterChar != null && afterChar.isLetterOrDigit()
+        if (before != buffer.toString() || insideWord) {
+            detachComposingBuffersAtCursor()
+            return false
+        }
+        return true
+    }
+
+    private fun previousWordBeforeCurrentBuffer(ic: InputConnection, currentBufferLen: Int): String? {
+        val text = ic.getTextBeforeCursor(currentBufferLen + 48, 0)?.toString().orEmpty()
+        if (text.length <= currentBufferLen) return null
+        val beforeCurrent = text.dropLast(currentBufferLen).trimEnd()
+        if (beforeCurrent.isEmpty()) return null
+        return beforeCurrent.split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+")).lastOrNull { it.isNotBlank() }
+    }
+
     private fun handleCharacterKey(text: String) {
         vibrateKey()
         val ic = currentInputConnection ?: return
@@ -854,11 +1157,12 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.SPLIT -> {
                 val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
                 val formatted = TextSplitter.formatKeyForLiveSplit(beforeChar, text)
-                ic.commitText(formatted, 1)
+                withInternalEdit { ic.commitText(formatted, 1) }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.CAPITALS -> {
+                verifyComposingBufferAtCursor(ic, capitalComposingBuffer)
                 val isLetter = text.all { it.isLetter() }
                 if (isLetter) {
                     lastCapitalUndo = null
@@ -869,22 +1173,23 @@ class TafkeekInputMethodService : InputMethodService() {
                     if (prefs.autoReplaceCapital && shouldAutoReplace(query, matches)) {
                         val top = matches.first()
                         val capital = top.displayCapital
-                        ic.commitText(capital, 1)
+                        withInternalEdit { ic.commitText(capital, 1) }
                         lastCapitalUndo = Pair(query, capital)
                         capitalComposingBuffer.clear()
                         statusMessage = "${top.country.flag} ${top.displayCountry} ← $capital"
                     } else {
-                        ic.setComposingText(query, 1)
+                        withInternalEdit { ic.setComposingText(query, 1) }
                         statusMessage = ""
                     }
                     updateTopBarAndSuggestions()
                 } else {
                     commitPendingBuffersRaw()
-                    ic.commitText(text, 1)
+                    withInternalEdit { ic.commitText(text, 1) }
                     updateTopBarAndSuggestions()
                 }
             }
             KeyboardMode.WORD_GAME -> {
+                verifyComposingBufferAtCursor(ic, gameLetterBuffer)
                 val isSingleArabicLetter = text.length == 1 && WordGameRepository.normalizeLetter(text[0]) != null
                 if (isSingleArabicLetter && gameLetterBuffer.isEmpty()) {
                     val sol = WordGameRepository.solve(
@@ -893,40 +1198,48 @@ class TafkeekInputMethodService : InputMethodService() {
                         prefs.gameSeparator
                     )
                     if (sol != null && prefs.wordGameAutoInsert) {
-                        ic.commitText(sol.formattedText, 1)
+                        withInternalEdit { ic.commitText(sol.formattedText, 1) }
                         statusMessage = "🎯 ${sol.letter}: ${sol.formattedText}"
                     } else {
                         gameLetterBuffer.clear()
                         gameLetterBuffer.append(text)
-                        ic.setComposingText(text, 1)
+                        withInternalEdit { ic.setComposingText(text, 1) }
                         statusMessage = ""
                     }
                 } else {
                     gameLetterBuffer.append(text)
-                    ic.setComposingText(gameLetterBuffer.toString(), 1)
+                    withInternalEdit { ic.setComposingText(gameLetterBuffer.toString(), 1) }
                     statusMessage = ""
                 }
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.UNSCRAMBLE -> {
+                verifyComposingBufferAtCursor(ic, unscrambleBuffer)
                 unscrambleBuffer.append(text)
-                ic.setComposingText(unscrambleBuffer.toString(), 1)
+                withInternalEdit { ic.setComposingText(unscrambleBuffer.toString(), 1) }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.CALCULATOR -> {
                 lastCalcUndo = null
-                ic.commitText(text, 1)
+                withInternalEdit { ic.commitText(text, 1) }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.NORMAL -> {
+                verifyComposingBufferAtCursor(ic, normalComposingBuffer)
                 val isWordChar = text.all { it.isLetter() || it == '\'' }
                 if (isWordChar) {
                     lastAutoCorrectUndo = null
                     lastCalcUndo = null
-                    normalComposingBuffer.append(text)
-                    ic.setComposingText(normalComposingBuffer.toString(), 1)
+                    val afterChar = ic.getTextAfterCursor(1, 0)?.firstOrNull()
+                    if (afterChar != null && afterChar.isLetter() && normalComposingBuffer.isEmpty()) {
+                        // Editing inside an existing word: insert directly at cursor without snatching composing span
+                        withInternalEdit { ic.commitText(text, 1) }
+                    } else {
+                        normalComposingBuffer.append(text)
+                        withInternalEdit { ic.setComposingText(normalComposingBuffer.toString(), 1) }
+                    }
                     statusMessage = ""
                     updateTopBarAndSuggestions()
                 } else {
@@ -939,9 +1252,11 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun commitNormalBufferWithAutoCorrect(trailingText: String) {
         val ic = currentInputConnection ?: return
+        verifyComposingBufferAtCursor(ic, normalComposingBuffer)
 
         if (normalComposingBuffer.isNotEmpty()) {
             val rawWord = normalComposingBuffer.toString()
+            val prevWord = previousWordBeforeCurrentBuffer(ic, rawWord.length)
             normalComposingBuffer.clear()
 
             val corrected = if (prefs.autoCorrectEnabled) {
@@ -950,36 +1265,47 @@ class TafkeekInputMethodService : InputMethodService() {
                 null
             }
 
-            if (corrected != null && corrected != rawWord) {
-                ic.commitText(corrected + trailingText, 1)
+            val finalWord = if (corrected != null && corrected != rawWord) {
+                withInternalEdit { ic.commitText(corrected + trailingText, 1) }
                 lastAutoCorrectUndo = Pair(rawWord, corrected + trailingText)
                 statusMessage = "✓ $rawWord ← $corrected"
+                corrected
             } else {
-                ic.commitText(rawWord + trailingText, 1)
+                withInternalEdit { ic.commitText(rawWord + trailingText, 1) }
                 lastAutoCorrectUndo = null
+                rawWord
             }
+            AutoCorrector.recordBigram(prevWord, finalWord)
             return
         }
 
-        // Also check word directly before cursor if composing buffer was empty (e.g. cursor moved)
-        if (prefs.autoCorrectEnabled && trailingText == " ") {
-            val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+        // Also check word directly before cursor only if NOT inside the middle of a word
+        val afterChar = ic.getTextAfterCursor(1, 0)?.firstOrNull()
+        val insideWord = afterChar != null && afterChar.isLetter()
+        if (!insideWord && trailingText == " ") {
+            val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
             val match = Regex("([\\p{L}']{2,})$").find(before)
             if (match != null) {
                 val lastWord = match.groupValues[1]
-                val corrected = AutoCorrector.autoCorrectWord(lastWord)
+                val prevBeforeLast = before.dropLast(lastWord.length).trimEnd()
+                    .split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+")).lastOrNull { it.isNotBlank() }
+                val corrected = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectWord(lastWord) else null
                 if (corrected != null && corrected != lastWord) {
-                    ic.deleteSurroundingText(lastWord.length, 0)
-                    ic.commitText("$corrected ", 1)
+                    withInternalEdit {
+                        ic.deleteSurroundingText(lastWord.length, 0)
+                        ic.commitText("$corrected ", 1)
+                    }
                     lastAutoCorrectUndo = Pair(lastWord, "$corrected ")
                     statusMessage = "✓ $lastWord ← $corrected"
+                    AutoCorrector.recordBigram(prevBeforeLast, corrected)
                     return
                 }
+                AutoCorrector.recordBigram(prevBeforeLast, lastWord)
             }
         }
 
         if (trailingText.isNotEmpty()) {
-            ic.commitText(trailingText, 1)
+            withInternalEdit { ic.commitText(trailingText, 1) }
         }
     }
 
@@ -1124,39 +1450,53 @@ class TafkeekInputMethodService : InputMethodService() {
             return
         }
 
-        if (prefs.mode == KeyboardMode.CAPITALS && capitalComposingBuffer.isNotEmpty()) {
+        if (prefs.mode == KeyboardMode.CAPITALS && verifyComposingBufferAtCursor(ic, capitalComposingBuffer)) {
             capitalComposingBuffer.deleteCharAt(capitalComposingBuffer.length - 1)
-            if (capitalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(capitalComposingBuffer.toString(), 1)
+            withInternalEdit {
+                if (capitalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(capitalComposingBuffer.toString(), 1)
+            }
             updateTopBarAndSuggestions()
             return
         }
 
-        if (prefs.mode == KeyboardMode.WORD_GAME && gameLetterBuffer.isNotEmpty()) {
+        if (prefs.mode == KeyboardMode.WORD_GAME && verifyComposingBufferAtCursor(ic, gameLetterBuffer)) {
             gameLetterBuffer.deleteCharAt(gameLetterBuffer.length - 1)
-            if (gameLetterBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(gameLetterBuffer.toString(), 1)
+            withInternalEdit {
+                if (gameLetterBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(gameLetterBuffer.toString(), 1)
+            }
             updateTopBarAndSuggestions()
             return
         }
 
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE && unscrambleBuffer.isNotEmpty()) {
+        if (prefs.mode == KeyboardMode.UNSCRAMBLE && verifyComposingBufferAtCursor(ic, unscrambleBuffer)) {
             unscrambleBuffer.deleteCharAt(unscrambleBuffer.length - 1)
-            if (unscrambleBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(unscrambleBuffer.toString(), 1)
+            withInternalEdit {
+                if (unscrambleBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(unscrambleBuffer.toString(), 1)
+            }
             updateTopBarAndSuggestions()
             return
         }
 
-        if (prefs.mode == KeyboardMode.NORMAL && normalComposingBuffer.isNotEmpty()) {
+        if (prefs.mode == KeyboardMode.NORMAL && verifyComposingBufferAtCursor(ic, normalComposingBuffer)) {
             normalComposingBuffer.deleteCharAt(normalComposingBuffer.length - 1)
-            if (normalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(normalComposingBuffer.toString(), 1)
+            withInternalEdit {
+                if (normalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(normalComposingBuffer.toString(), 1)
+            }
             updateTopBarAndSuggestions()
             return
         }
 
         val selected = ic.getSelectedText(0)
         if (!TextUtils.isEmpty(selected)) {
-            ic.commitText("", 1)
+            withInternalEdit { ic.commitText("", 1) }
         } else {
-            ic.deleteSurroundingText(1, 0)
+            val before2 = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            val delCount = if (before2.isNotEmpty()) {
+                Character.charCount(Character.codePointBefore(before2, before2.length))
+            } else {
+                1
+            }
+            withInternalEdit { ic.deleteSurroundingText(delCount, 0) }
         }
         updateTopBarAndSuggestions()
     }
@@ -1287,23 +1627,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun commitPendingBuffersRaw() {
-        val ic = currentInputConnection ?: return
-        if (capitalComposingBuffer.isNotEmpty()) {
-            ic.commitText(capitalComposingBuffer.toString(), 1)
-            capitalComposingBuffer.clear()
-        }
-        if (normalComposingBuffer.isNotEmpty()) {
-            ic.commitText(normalComposingBuffer.toString(), 1)
-            normalComposingBuffer.clear()
-        }
-        if (gameLetterBuffer.isNotEmpty()) {
-            ic.commitText(gameLetterBuffer.toString(), 1)
-            gameLetterBuffer.clear()
-        }
-        if (unscrambleBuffer.isNotEmpty()) {
-            ic.commitText(unscrambleBuffer.toString(), 1)
-            unscrambleBuffer.clear()
-        }
+        detachComposingBuffersAtCursor()
     }
 
     private fun refreshUnscrambleFromClipboard(force: Boolean) {
@@ -1404,6 +1728,12 @@ class TafkeekInputMethodService : InputMethodService() {
         quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
         quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
 
+        clipboardTopBtn.background = keyDrawable(
+            if (isClipboardPanelOpen) "#0284C7" else p.fnKeyBg,
+            cornerDp = 18,
+            strokeHex = if (isClipboardPanelOpen) "#38BDF8" else p.keyStroke
+        )
+
         if (voiceController.isListening) {
             voiceBtn.text = "⏹"
             voiceBtn.background = keyDrawable("#DC2626", cornerDp = 18)
@@ -1458,7 +1788,8 @@ class TafkeekInputMethodService : InputMethodService() {
         when (mode) {
             KeyboardMode.SPLIT -> {
                 if (isSentenceBufferOpen) {
-                    val preview = sentenceBuffer.toString().ifEmpty { "اكتب جملة عادية..." }
+                    val bufStr = sentenceBuffer.toString()
+                    val preview = bufStr.ifEmpty { "اكتب جملة عادية..." }
                     contextBarContent.addView(createActionChip("✅ فكك وأرسل", "#0D9488") {
                         vibrateKey()
                         commitSentenceBufferSplit()
@@ -1469,6 +1800,30 @@ class TafkeekInputMethodService : InputMethodService() {
                         sentenceBuffer.clear()
                         updateTopBarAndSuggestions()
                     })
+                    if (bufStr.isNotEmpty() && bufStr.last().isWhitespace()) {
+                        val nextWords = AutoCorrector.predictNextWords(bufStr, preferEnglish = (currentPage == LayoutPage.ENGLISH), maxSuggestions = 4)
+                        for (nw in nextWords) {
+                            contextBarContent.addView(createActionChip(nw, "#383A3E") {
+                                vibrateKey()
+                                val prevToken = bufStr.trimEnd().split(Regex("\\s+")).lastOrNull()
+                                AutoCorrector.recordBigram(prevToken, nw)
+                                sentenceBuffer.append("$nw ")
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    } else if (bufStr.isNotEmpty()) {
+                        val curToken = bufStr.split(Regex("\\s+")).lastOrNull().orEmpty()
+                        if (curToken.isNotEmpty()) {
+                            AutoCorrector.suggest(curToken).suggestions.take(3).forEach { sug ->
+                                contextBarContent.addView(createActionChip(sug, "#383A3E") {
+                                    vibrateKey()
+                                    sentenceBuffer.delete(sentenceBuffer.length - curToken.length, sentenceBuffer.length)
+                                    sentenceBuffer.append("$sug ")
+                                    updateTopBarAndSuggestions()
+                                })
+                            }
+                        }
+                    }
                     contextBarContent.addView(createInfoLabel(preview, "#E2E8F0"))
                 } else if (liveMath == null) {
                     contextBarContent.addView(createActionChip("📝 جملة", "#0F766E") {
@@ -1681,7 +2036,10 @@ class TafkeekInputMethodService : InputMethodService() {
                             val bg = if (isPrimaryFix) "#15803D" else "#383A3E"
                             contextBarContent.addView(createActionChip(sug, bg) {
                                 vibrateKey()
-                                currentInputConnection?.commitText("$sug ", 1)
+                                val ic = currentInputConnection
+                                val prevWord = ic?.let { previousWordBeforeCurrentBuffer(it, typingWord.length) }
+                                withInternalEdit { ic?.commitText("$sug ", 1) }
+                                AutoCorrector.recordBigram(prevWord, sug)
                                 normalComposingBuffer.clear()
                                 lastAutoCorrectUndo = if (sug != typingWord) Pair(typingWord, "$sug ") else null
                                 statusMessage = ""
@@ -1698,8 +2056,10 @@ class TafkeekInputMethodService : InputMethodService() {
                             if (ic != null) {
                                 val before = ic.getTextBeforeCursor(undo.second.length, 0)?.toString()
                                 if (before == undo.second) {
-                                    ic.deleteSurroundingText(undo.second.length, 0)
-                                    ic.commitText(undo.first + " ", 1)
+                                    withInternalEdit {
+                                        ic.deleteSurroundingText(undo.second.length, 0)
+                                        ic.commitText(undo.first + " ", 1)
+                                    }
                                 }
                             }
                             lastAutoCorrectUndo = null
@@ -1708,9 +2068,27 @@ class TafkeekInputMethodService : InputMethodService() {
                         })
                     }
                     if (liveMath == null) {
-                        val acState = if (prefs.autoCorrectEnabled) "التصحيح بالمسطرة: مفعّل" else "التصحيح التلقائي: متوقف"
-                        val msg = statusMessage.ifEmpty { acState }
-                        contextBarContent.addView(createInfoLabel(msg, "#9AA0A6"))
+                        val beforeCursor = currentInputConnection?.getTextBeforeCursor(90, 0)?.toString().orEmpty()
+                        val nextWords = AutoCorrector.predictNextWords(
+                            beforeCursor,
+                            preferEnglish = (currentPage == LayoutPage.ENGLISH),
+                            maxSuggestions = 5
+                        )
+                        val needLeadingSpace = beforeCursor.isNotEmpty() && !beforeCursor.last().isWhitespace()
+                        val prevToken = beforeCursor.trimEnd()
+                            .split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+"))
+                            .lastOrNull { it.isNotBlank() }
+                        for (nextWord in nextWords) {
+                            contextBarContent.addView(createActionChip(nextWord, "#383A3E") {
+                                vibrateKey()
+                                val insertText = (if (needLeadingSpace) " " else "") + "$nextWord "
+                                withInternalEdit { currentInputConnection?.commitText(insertText, 1) }
+                                AutoCorrector.recordBigram(prevToken, nextWord)
+                                lastAutoCorrectUndo = null
+                                statusMessage = ""
+                                updateTopBarAndSuggestions()
+                            })
+                        }
                     }
                 }
             }

@@ -41,4 +41,23 @@ class AutoCorrectorTest {
         val result = AutoCorrector.suggest("السلا")
         assertTrue(result.suggestions.contains("السلام"))
     }
+
+    @Test
+    fun predictsNextWordsInArabicAndEnglish() {
+        val afterSalam = AutoCorrector.predictNextWords("السلام ")
+        assertTrue(afterSalam.contains("عليكم"))
+
+        val afterSalamAlaykum = AutoCorrector.predictNextWords("السلام عليكم ")
+        assertTrue(afterSalamAlaykum.contains("ورحمة"))
+
+        val afterSabah = AutoCorrector.predictNextWords("صباح ")
+        assertTrue(afterSabah.contains("الخير"))
+
+        val afterHow = AutoCorrector.predictNextWords("how ", preferEnglish = true)
+        assertTrue(afterHow.contains("are"))
+
+        AutoCorrector.recordBigram("مشروع", "ناجح")
+        val learned = AutoCorrector.predictNextWords("مشروع ")
+        assertEquals("ناجح", learned.first())
+    }
 }

@@ -191,4 +191,30 @@ public final class SharedPrefs {
         }
         return map
     }
+
+    public func getClipboardHistory() -> [String] {
+        (defaults.stringArray(forKey: "clipboard_history") ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    public func addClipboardItem(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        var list = getClipboardHistory()
+        list.removeAll { $0 == clean }
+        list.insert(clean, at: 0)
+        defaults.set(Array(list.prefix(20)), forKey: "clipboard_history")
+    }
+
+    public func removeClipboardItem(at index: Int) {
+        var list = getClipboardHistory()
+        guard list.indices.contains(index) else { return }
+        list.remove(at: index)
+        defaults.set(list, forKey: "clipboard_history")
+    }
+
+    public func clearClipboardHistory() {
+        defaults.removeObject(forKey: "clipboard_history")
+    }
 }

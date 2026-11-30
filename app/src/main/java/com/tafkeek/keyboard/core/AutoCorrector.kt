@@ -202,6 +202,189 @@ object AutoCorrector {
 
     private val englishWordSet: Set<String> = englishDictionary.map { it.lowercase() }.toSet()
 
+    private val arabicTrigramNextMap: Map<String, List<String>> = mapOf(
+        "السلام عليكم" to listOf("ورحمة", "يا", "أهلاً"),
+        "عليكم ورحمه" to listOf("الله"),
+        "ورحمه الله" to listOf("وبركاته"),
+        "صباح الخير" to listOf("يا", "عامل", "كيف"),
+        "مساء الخير" to listOf("يا", "عامل", "كيف"),
+        "ان شاء" to listOf("الله"),
+        "ما شاء" to listOf("الله"),
+        "بسم الله" to listOf("الرحمن", "توكلنا"),
+        "الله الرحمن" to listOf("الرحيم"),
+        "الحمد لله" to listOf("رب", "على", "دائماً"),
+        "كل عام" to listOf("وأنتم", "وأنت"),
+        "كل سنه" to listOf("وأنتم", "وأنت"),
+        "عام وانتم" to listOf("بخير", "طيبين"),
+        "سنه وانتم" to listOf("بخير", "طيبين"),
+        "تصبح علي" to listOf("خير"),
+        "في امان" to listOf("الله"),
+        "جزاك الله" to listOf("خيراً", "كل"),
+        "لا اله" to listOf("إلا"),
+        "اله الا" to listOf("الله"),
+        "من فضلك" to listOf("ممكن", "أريد", "أرسل"),
+        "لو سمحت" to listOf("ممكن", "أريد", "أرسل"),
+        "عامل ايه" to listOf("النهاردة", "دلوقتي", "يا")
+    )
+
+    private val arabicBigramNextMap: Map<String, List<String>> = mapOf(
+        "السلام" to listOf("عليكم", "ورحمة", "يا"),
+        "عليكم" to listOf("ورحمة", "السلام", "أهلاً"),
+        "ورحمه" to listOf("الله", "وبركاته"),
+        "الله" to listOf("وبركاته", "أكبر", "يبارك", "يرحمك", "يحفظك"),
+        "صباح" to listOf("الخير", "النور", "الفل", "الورد"),
+        "مساء" to listOf("الخير", "النور", "الفل", "الورد"),
+        "اهلا" to listOf("بك", "وسهلاً", "بيك", "حضرتك"),
+        "مرحبا" to listOf("بك", "بكم", "يا"),
+        "كيف" to listOf("حالك", "الحال", "الأخبار"),
+        "ازيك" to listOf("عامل", "يا", "أخبارك"),
+        "عامل" to listOf("إيه", "أخبارك", "شغل"),
+        "الحمد" to listOf("لله", "رب"),
+        "سبحان" to listOf("الله", "ربي"),
+        "بسم" to listOf("الله", "الرحمن"),
+        "ان" to listOf("شاء", "الله", "كان"),
+        "شاء" to listOf("الله"),
+        "ما" to listOf("شاء", "أخبارك", "رأيك", "هو"),
+        "لا" to listOf("إله", "بأس", "مشكلة", "تقلق"),
+        "شكرا" to listOf("جزيلاً", "لك", "يا", "على"),
+        "عفوا" to listOf("يا", "تحت", "أمرك"),
+        "جزاك" to listOf("الله", "خيراً"),
+        "كل" to listOf("عام", "سنة", "خير", "شيء"),
+        "عام" to listOf("وأنتم", "وأنت", "جديد"),
+        "وانتم" to listOf("بخير", "طيبين"),
+        "سنه" to listOf("وأنتم", "طيبة", "جديدة"),
+        "رمضان" to listOf("كريم", "مبارك"),
+        "عيد" to listOf("مبارك", "سعيد", "الفطر", "الأضحى"),
+        "تصبح" to listOf("على", "بخير"),
+        "علي" to listOf("خير", "حسب", "طول", "الفور"),
+        "من" to listOf("فضلك", "الممكن", "الأفضل", "جديد"),
+        "لو" to listOf("سمحت", "ممكن", "تفضلت"),
+        "تحت" to listOf("أمرك", "الطلب"),
+        "مع" to listOf("السلامة", "بعض", "الأسف"),
+        "في" to listOf("أمان", "الوقت", "البيت", "الحقيقة"),
+        "امان" to listOf("الله"),
+        "يا" to listOf("رب", "أخي", "صديقي", "غالي"),
+        "انا" to listOf("بخير", "جاهز", "أريد", "موجود"),
+        "انت" to listOf("بخير", "فين", "جاهز", "أين"),
+        "ممكن" to listOf("نتكلم", "مساعدة", "أعرف", "تبعت"),
+        "عشان" to listOf("كده", "خاطر", "نخلص"),
+        "مبروك" to listOf("عليك", "النجاح", "يا"),
+        "بالتوفيق" to listOf("إن", "دائماً", "لك"),
+        "فين" to listOf("أنت", "المكان", "وصلت"),
+        "امتي" to listOf("الموعد", "هتيجي", "نتقابل"),
+        "ابعت" to listOf("لي", "الرابط", "الصورة"),
+        "ارسل" to listOf("لي", "الرابط", "الصورة"),
+        "الامبراطوره" to listOf("العثمانية"),
+        "الامبراطوريه" to listOf("العثمانية", "الرومانية"),
+        "جمهوريه" to listOf("مصر", "العربية"),
+        "مصر" to listOf("أم", "القاهرة", "العربية")
+    )
+
+    private val englishBigramNextMap: Map<String, List<String>> = mapOf(
+        "hello" to listOf("world", "friend", "there"),
+        "hi" to listOf("there", "friend"),
+        "how" to listOf("are", "is", "about", "to"),
+        "are" to listOf("you", "we", "they"),
+        "good" to listOf("morning", "night", "luck", "job"),
+        "thank" to listOf("you"),
+        "thanks" to listOf("for", "a", "again"),
+        "please" to listOf("send", "check", "help", "wait"),
+        "see" to listOf("you", "soon", "tomorrow"),
+        "i" to listOf("am", "will", "have", "need"),
+        "happy" to listOf("birthday", "new", "day"),
+        "what" to listOf("is", "time", "about"),
+        "in" to listOf("the", "a", "my"),
+        "on" to listOf("the", "my", "time"),
+        "to" to listOf("be", "do", "the", "go")
+    )
+
+    private val learnedBigrams = LinkedHashMap<String, MutableList<String>>(64)
+
+    fun recordBigram(previousWord: String?, nextWord: String?) {
+        val prev = previousWord?.trim().orEmpty()
+        val next = nextWord?.trim().orEmpty()
+        if (prev.length < 2 || next.length < 2) return
+        val key = if (CountryRepository.isArabicText(prev)) {
+            CountryRepository.normalizeArabic(prev)
+        } else {
+            prev.lowercase()
+        }
+        if (key.isEmpty()) return
+        synchronized(learnedBigrams) {
+            val list = learnedBigrams.getOrPut(key) { mutableListOf() }
+            list.remove(next)
+            list.add(0, next)
+            if (list.size > 4) list.removeAt(list.lastIndex)
+            if (learnedBigrams.size > 80) {
+                val oldestKey = learnedBigrams.keys.firstOrNull()
+                if (oldestKey != null) learnedBigrams.remove(oldestKey)
+            }
+        }
+    }
+
+    /**
+     * Predicts likely next words given the text before cursor (e.g. "السلام " -> ["عليكم", "ورحمة", ...]).
+     */
+    fun predictNextWords(
+        textBeforeCursor: String,
+        preferEnglish: Boolean = false,
+        maxSuggestions: Int = 5
+    ): List<String> {
+        val trimmedEnd = textBeforeCursor.trimEnd()
+        if (trimmedEnd.isEmpty() || textBeforeCursor.endsWith('\n')) {
+            return if (preferEnglish) {
+                listOf("Hello", "How", "Good", "Thanks", "Please").take(maxSuggestions)
+            } else {
+                listOf("السلام", "صباح", "مساء", "أهلاً", "كيف").take(maxSuggestions)
+            }
+        }
+
+        val lastChar = trimmedEnd.last()
+        if (lastChar in listOf('.', '!', '؟', '?')) {
+            return if (preferEnglish) {
+                listOf("Hello", "How", "Good", "Thanks", "Please").take(maxSuggestions)
+            } else {
+                listOf("السلام", "صباح", "مساء", "أهلاً", "كيف").take(maxSuggestions)
+            }
+        }
+
+        val tokens = trimmedEnd.split(Regex("[\\s،,.;:!?؟()\\[\\]\"]+"))
+            .filter { it.isNotBlank() }
+        val lastWord = tokens.lastOrNull() ?: return emptyList()
+        val prevWord = if (tokens.size >= 2) tokens[tokens.size - 2] else null
+        val isArabic = CountryRepository.isArabicText(lastWord)
+
+        val candidates = LinkedHashSet<String>()
+        if (isArabic) {
+            val normLast = CountryRepository.normalizeArabic(lastWord)
+            synchronized(learnedBigrams) {
+                learnedBigrams[normLast]?.let { candidates.addAll(it) }
+            }
+            if (prevWord != null) {
+                val trigramKey = "${CountryRepository.normalizeArabic(prevWord)} $normLast"
+                arabicTrigramNextMap[trigramKey]?.let { candidates.addAll(it) }
+            }
+            arabicBigramNextMap[normLast]?.let { candidates.addAll(it) }
+            val fallbacks = listOf("في", "من", "على", "يا", "و")
+            for (fb in fallbacks) {
+                if (candidates.size >= maxSuggestions) break
+                if (CountryRepository.normalizeArabic(fb) != normLast) candidates.add(fb)
+            }
+        } else {
+            val lowerLast = lastWord.lowercase()
+            synchronized(learnedBigrams) {
+                learnedBigrams[lowerLast]?.let { candidates.addAll(it) }
+            }
+            englishBigramNextMap[lowerLast]?.let { candidates.addAll(it) }
+            val fallbacks = listOf("the", "to", "and", "in", "for")
+            for (fb in fallbacks) {
+                if (candidates.size >= maxSuggestions) break
+                if (fb != lowerLast) candidates.add(fb)
+            }
+        }
+        return candidates.take(maxSuggestions)
+    }
+
     /**
      * Suggests completions & corrections for the word currently being typed.
      */

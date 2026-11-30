@@ -54,6 +54,163 @@ public enum AutoCorrector {
 
     private static let englishWordSet: Set<String> = Set(englishDictionary)
 
+    private static let arabicTrigramNextMap: [String: [String]] = [
+        "السلام عليكم": ["ورحمة", "يا", "أهلاً"],
+        "عليكم ورحمه": ["الله"],
+        "ورحمه الله": ["وبركاته"],
+        "صباح الخير": ["يا", "عامل", "كيف"],
+        "مساء الخير": ["يا", "عامل", "كيف"],
+        "ان شاء": ["الله"],
+        "ما شاء": ["الله"],
+        "بسم الله": ["الرحمن", "توكلنا"],
+        "الله الرحمن": ["الرحيم"],
+        "الحمد لله": ["رب", "على", "دائماً"],
+        "كل عام": ["وأنتم", "وأنت"],
+        "كل سنه": ["وأنتم", "وأنت"],
+        "عام وانتم": ["بخير", "طيبين"],
+        "تصبح علي": ["خير"],
+        "في امان": ["الله"],
+        "جزاك الله": ["خيراً", "كل"],
+        "لا اله": ["إلا"],
+        "اله الا": ["الله"]
+    ]
+
+    private static let arabicBigramNextMap: [String: [String]] = [
+        "السلام": ["عليكم", "ورحمة", "يا"],
+        "عليكم": ["ورحمة", "السلام", "أهلاً"],
+        "ورحمه": ["الله", "وبركاته"],
+        "الله": ["وبركاته", "أكبر", "يبارك", "يرحمك", "يحفظك"],
+        "صباح": ["الخير", "النور", "الفل", "الورد"],
+        "مساء": ["الخير", "النور", "الفل", "الورد"],
+        "اهلا": ["بك", "وسهلاً", "بيك", "حضرتك"],
+        "مرحبا": ["بك", "بكم", "يا"],
+        "كيف": ["حالك", "الحال", "الأخبار"],
+        "ازيك": ["عامل", "يا", "أخبارك"],
+        "عامل": ["إيه", "أخبارك", "شغل"],
+        "الحمد": ["لله", "رب"],
+        "سبحان": ["الله", "ربي"],
+        "بسم": ["الله", "الرحمن"],
+        "ان": ["شاء", "الله", "كان"],
+        "شاء": ["الله"],
+        "ما": ["شاء", "أخبارك", "رأيك", "هو"],
+        "لا": ["إله", "بأس", "مشكلة", "تقلق"],
+        "شكرا": ["جزيلاً", "لك", "يا", "على"],
+        "عفوا": ["يا", "تحت", "أمرك"],
+        "جزاك": ["الله", "خيراً"],
+        "كل": ["عام", "سنة", "خير", "شيء"],
+        "عام": ["وأنتم", "وأنت", "جديد"],
+        "وانتم": ["بخير", "طيبين"],
+        "رمضان": ["كريم", "مبارك"],
+        "عيد": ["مبارك", "سعيد", "الفطر", "الأضحى"],
+        "تصبح": ["على", "بخير"],
+        "علي": ["خير", "حسب", "طول", "الفور"],
+        "من": ["فضلك", "الممكن", "الأفضل", "جديد"],
+        "لو": ["سمحت", "ممكن", "تفضلت"],
+        "تحت": ["أمرك", "الطلب"],
+        "مع": ["السلامة", "بعض", "الأسف"],
+        "في": ["أمان", "الوقت", "البيت", "الحقيقة"],
+        "امان": ["الله"],
+        "يا": ["رب", "أخي", "صديقي", "غالي"],
+        "انا": ["بخير", "جاهز", "أريد", "موجود"],
+        "انت": ["بخير", "فين", "جاهز", "أين"],
+        "ممكن": ["نتكلم", "مساعدة", "أعرف", "تبعت"],
+        "عشان": ["كده", "خاطر", "نخلص"],
+        "مبروك": ["عليك", "النجاح", "يا"],
+        "بالتوفيق": ["إن", "دائماً", "لك"],
+        "الامبراطوره": ["العثمانية"],
+        "الامبراطوريه": ["العثمانية", "الرومانية"],
+        "مصر": ["أم", "القاهرة", "العربية"]
+    ]
+
+    private static let englishBigramNextMap: [String: [String]] = [
+        "hello": ["world", "friend", "there"],
+        "hi": ["there", "friend"],
+        "how": ["are", "is", "about", "to"],
+        "are": ["you", "we", "they"],
+        "good": ["morning", "night", "luck", "job"],
+        "thank": ["you"],
+        "thanks": ["for", "a", "again"],
+        "please": ["send", "check", "help", "wait"],
+        "see": ["you", "soon", "tomorrow"],
+        "i": ["am", "will", "have", "need"],
+        "happy": ["birthday", "new", "day"],
+        "what": ["is", "time", "about"],
+        "in": ["the", "a", "my"],
+        "on": ["the", "my", "time"],
+        "to": ["be", "do", "the", "go"]
+    ]
+
+    private static var learnedBigrams: [String: [String]] = [:]
+    private static let lock = NSLock()
+
+    public static func recordBigram(previousWord: String?, nextWord: String?) {
+        let prev = previousWord?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let next = nextWord?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard prev.count >= 2, next.count >= 2 else { return }
+        let key = CountryRepository.isArabicText(prev)
+            ? CountryRepository.normalizeArabic(prev)
+            : prev.lowercased()
+        guard !key.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var list = learnedBigrams[key] ?? []
+        list.removeAll { $0 == next }
+        list.insert(next, at: 0)
+        if list.count > 4 { list = Array(list.prefix(4)) }
+        learnedBigrams[key] = list
+    }
+
+    public static func predictNextWords(
+        _ textBeforeCursor: String,
+        preferEnglish: Bool = false,
+        maxSuggestions: Int = 5
+    ) -> [String] {
+        let trimmedEnd = String(textBeforeCursor.reversed().drop(while: { $0.isWhitespace }).reversed())
+        if trimmedEnd.isEmpty || textBeforeCursor.hasSuffix("\n") {
+            return Array((preferEnglish ? ["Hello", "How", "Good", "Thanks", "Please"] : ["السلام", "صباح", "مساء", "أهلاً", "كيف"]).prefix(maxSuggestions))
+        }
+        if let lastCh = trimmedEnd.last, [".", "!", "؟", "?"].contains(lastCh) {
+            return Array((preferEnglish ? ["Hello", "How", "Good", "Thanks", "Please"] : ["السلام", "صباح", "مساء", "أهلاً", "كيف"]).prefix(maxSuggestions))
+        }
+
+        let seps = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "،,.;:!?؟()[]\""))
+        let tokens = trimmedEnd.components(separatedBy: seps).filter { !$0.isEmpty }
+        guard let lastWord = tokens.last else { return [] }
+        let prevWord = tokens.count >= 2 ? tokens[tokens.count - 2] : nil
+
+        var ordered: [String] = []
+        func appendUnique(_ list: [String]) {
+            for w in list where !ordered.contains(w) { ordered.append(w) }
+        }
+
+        if CountryRepository.isArabicText(lastWord) {
+            let normLast = CountryRepository.normalizeArabic(lastWord)
+            lock.lock()
+            let learned = learnedBigrams[normLast] ?? []
+            lock.unlock()
+            appendUnique(learned)
+            if let prev = prevWord {
+                let trigramKey = "\(CountryRepository.normalizeArabic(prev)) \(normLast)"
+                if let tri = arabicTrigramNextMap[trigramKey] { appendUnique(tri) }
+            }
+            if let bi = arabicBigramNextMap[normLast] { appendUnique(bi) }
+            for fb in ["في", "من", "على", "يا", "و"] where ordered.count < maxSuggestions {
+                if CountryRepository.normalizeArabic(fb) != normLast { appendUnique([fb]) }
+            }
+        } else {
+            let lowerLast = lastWord.lowercased()
+            lock.lock()
+            let learned = learnedBigrams[lowerLast] ?? []
+            lock.unlock()
+            appendUnique(learned)
+            if let bi = englishBigramNextMap[lowerLast] { appendUnique(bi) }
+            for fb in ["the", "to", "and", "in", "for"] where ordered.count < maxSuggestions {
+                if fb != lowerLast { appendUnique([fb]) }
+            }
+        }
+        return Array(ordered.prefix(maxSuggestions))
+    }
+
     public static func suggest(_ word: String) -> AutoCorrectResult {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return AutoCorrectResult(replacement: nil, suggestions: []) }

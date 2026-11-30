@@ -49,5 +49,17 @@ final class TafkeekCoreTests: XCTestCase {
 
         let three = UnscramblerEngine.shared.solve("ق ب ت ل ي م ا ب ت ك", wordCountFilter: .three)
         XCTAssertTrue(!three.isEmpty && three.allSatisfy { $0.wordCount == 3 })
+
+        let ottoman = UnscramblerEngine.shared.solve("ط ع ا ر ث ة م ل ي ا ب و ن إ ا م ر ل ة ا", wordCountFilter: .two)
+        XCTAssertTrue(ottoman.contains(where: { $0.text == "الإمبراطورة العثمانية" && $0.wordCount == 2 }))
+    }
+
+    func testNextWordPredictionAndClipboardHistory() {
+        XCTAssertTrue(AutoCorrector.predictNextWords("السلام ").contains("عليكم"))
+        XCTAssertTrue(AutoCorrector.predictNextWords("السلام عليكم ").contains("ورحمة"))
+        XCTAssertTrue(AutoCorrector.predictNextWords("how ", preferEnglish: true).contains("are"))
+
+        AutoCorrector.recordBigram(previousWord: "تطبيق", nextWord: "رائع")
+        XCTAssertEqual(AutoCorrector.predictNextWords("تطبيق ").first, "رائع")
     }
 }
