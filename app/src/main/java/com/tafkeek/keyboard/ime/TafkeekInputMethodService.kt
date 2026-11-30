@@ -49,6 +49,8 @@ import com.tafkeek.keyboard.core.MathEvalResult
 import com.tafkeek.keyboard.core.MathEvaluator
 import com.tafkeek.keyboard.core.NumberTransformMode
 import com.tafkeek.keyboard.core.NumberTransformer
+import com.tafkeek.keyboard.core.QuestionMatch
+import com.tafkeek.keyboard.core.QuestionRepository
 import com.tafkeek.keyboard.core.SplitPatternMode
 import com.tafkeek.keyboard.core.TextSplitter
 import com.tafkeek.keyboard.core.UnscrambleSolution
@@ -102,6 +104,7 @@ class TafkeekInputMethodService : InputMethodService() {
     private val emojiSearchBuffer = StringBuilder()
     private val emojiSelectedEntries = mutableListOf<EmojiEntry>()
     private var currentEmojiCategory: EmojiCategory = EmojiCategory.ALL
+    private val questionBuffer = StringBuilder()
     private val numberRawBuffer = StringBuilder()
     private var lastFormattedNumber: String = ""
     private var lastNumberUndo: Pair<String, String>? = null
@@ -113,6 +116,8 @@ class TafkeekInputMethodService : InputMethodService() {
     private var lastFlagsUndo: String? = null
     private var clipboardEmojisSolution: EmojiFormatResult? = null
     private var lastEmojisUndo: String? = null
+    private var clipboardQuestionMatches: List<QuestionMatch> = emptyList()
+    private var lastQuestionUndo: Pair<String, String>? = null
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         syncSystemClipboardToHistory()
@@ -127,6 +132,9 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         if (prefs.mode == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        }
+        if (prefs.mode == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard()
         }
     }
 
@@ -397,6 +405,7 @@ class TafkeekInputMethodService : InputMethodService() {
         flagSelectedCountries.clear()
         emojiSearchBuffer.clear()
         emojiSelectedEntries.clear()
+        questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
         lastNumberUndo = null
@@ -407,6 +416,7 @@ class TafkeekInputMethodService : InputMethodService() {
         lastCalcUndo = null
         lastFlagsUndo = null
         lastEmojisUndo = null
+        lastQuestionUndo = null
         statusMessage = ""
         isSettingsPanelOpen = false
         isClipboardPanelOpen = false
@@ -420,6 +430,8 @@ class TafkeekInputMethodService : InputMethodService() {
             refreshFlagsFromClipboard()
         } else if (prefs.mode == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        } else if (prefs.mode == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard()
         }
         if (::keysContainer.isInitialized) {
             applyThemeChrome()
@@ -442,6 +454,8 @@ class TafkeekInputMethodService : InputMethodService() {
             refreshFlagsFromClipboard()
         } else if (prefs.mode == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        } else if (prefs.mode == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard()
         }
     }
 
@@ -469,7 +483,8 @@ class TafkeekInputMethodService : InputMethodService() {
             gameLetterBuffer.isNotEmpty() ||
             unscrambleBuffer.isNotEmpty() ||
             flagSearchBuffer.isNotEmpty() ||
-            emojiSearchBuffer.isNotEmpty()
+            emojiSearchBuffer.isNotEmpty() ||
+            questionBuffer.isNotEmpty()
         if (hasActiveBuffer) {
             val atComposingEnd = candidatesStart >= 0 &&
                 newSelStart == candidatesEnd &&
@@ -723,6 +738,25 @@ class TafkeekInputMethodService : InputMethodService() {
                             setMargins(dp(4), 0, 0, 0)
                         }
                     )
+                } else {
+                    val qSol = QuestionRepository.solve(clipItem, maxResults = 1).firstOrNull()
+                    if (qSol != null) {
+                        row.addView(
+                            panelChoiceButton("❓", true, "#4F46E5") {
+                                vibrateKey()
+                                detachComposingBuffersAtCursor()
+                                withInternalEdit { currentInputConnection?.commitText(qSol.entry.answer, 1) }
+                                lastQuestionUndo = Pair(clipItem, qSol.entry.answer)
+                                statusMessage = "❓ ${qSol.entry.answer}"
+                                isClipboardPanelOpen = false
+                                renderBodyVisibility()
+                                updateTopBarAndSuggestions()
+                            }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
+                            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                setMargins(dp(4), 0, 0, 0)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -755,6 +789,7 @@ class TafkeekInputMethodService : InputMethodService() {
         flagSelectedCountries.clear()
         emojiSearchBuffer.clear()
         emojiSelectedEntries.clear()
+        questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
         lastCapitalUndo = null
@@ -763,6 +798,8 @@ class TafkeekInputMethodService : InputMethodService() {
         lastNumberUndo = null
         lastFlagsUndo = null
         lastEmojisUndo = null
+        lastQuestionUndo = null
+        clipboardQuestionMatches = emptyList()
         statusMessage = ""
         prefs.mode = newMode
         resetSplitPhraseState(baselineFromCursor = (newMode == KeyboardMode.SPLIT))
@@ -784,6 +821,8 @@ class TafkeekInputMethodService : InputMethodService() {
         } else {
             if (newMode == KeyboardMode.UNSCRAMBLE) {
                 refreshUnscrambleFromClipboard(force = false)
+            } else if (newMode == KeyboardMode.QUESTIONS) {
+                refreshQuestionFromClipboard()
             }
             rebuildKeys()
             rebuildSettingsPanel()
@@ -802,7 +841,7 @@ class TafkeekInputMethodService : InputMethodService() {
             setPadding(dp(4), dp(2), dp(4), dp(6))
         })
 
-        // 1. Mode Selection (2 compact rows)
+        // 1. Mode Selection (3 compact rows x 3 buttons)
         settingsPanelContainer.addView(panelLabel("اختيار المود:"))
         val modeRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         modeRow1.addView(
@@ -823,12 +862,6 @@ class TafkeekInputMethodService : InputMethodService() {
             },
             equalWeightParams()
         )
-        modeRow1.addView(
-            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
-                switchMode(KeyboardMode.CALCULATOR)
-            },
-            equalWeightParams()
-        )
         settingsPanelContainer.addView(modeRow1, panelRowParams())
 
         val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -845,18 +878,33 @@ class TafkeekInputMethodService : InputMethodService() {
             equalWeightParams()
         )
         modeRow2.addView(
+            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
+                switchMode(KeyboardMode.CALCULATOR)
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(modeRow2, panelRowParams())
+
+        val modeRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow3.addView(
             panelChoiceButton("🏳️ أعلام", prefs.mode == KeyboardMode.FLAGS, "#0F766E") {
                 switchMode(KeyboardMode.FLAGS)
             },
             equalWeightParams()
         )
-        modeRow2.addView(
+        modeRow3.addView(
             panelChoiceButton("😀 إيموجي", prefs.mode == KeyboardMode.EMOJIS, "#BE185D") {
                 switchMode(KeyboardMode.EMOJIS)
             },
             equalWeightParams()
         )
-        settingsPanelContainer.addView(modeRow2, panelRowParams())
+        modeRow3.addView(
+            panelChoiceButton("❓ أسئلة", prefs.mode == KeyboardMode.QUESTIONS, "#4F46E5") {
+                switchMode(KeyboardMode.QUESTIONS)
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(modeRow3, panelRowParams())
 
         // 2. Keyboard Visual Theme, Size, Touch Sensitivity & Auto-Correct
         settingsPanelContainer.addView(panelLabel("شكل الكيبورد وحجمه:"))
@@ -1282,6 +1330,21 @@ class TafkeekInputMethodService : InputMethodService() {
                     statusMessage = "اذكر اسم إيموجيين مثل: تفاحة سيارة"
                 }
             }
+            KeyboardMode.QUESTIONS -> {
+                val top = QuestionRepository.solve(spoken, maxResults = 1).firstOrNull()
+                if (top != null) {
+                    questionBuffer.clear()
+                    ic.finishComposingText()
+                    ic.commitText(top.entry.answer, 1)
+                    lastQuestionUndo = Pair(spoken, top.entry.answer)
+                    statusMessage = "❓ ${top.entry.answer}"
+                } else {
+                    questionBuffer.clear()
+                    questionBuffer.append(spoken)
+                    ic.setComposingText(spoken, 1)
+                    statusMessage = "لم أجد إجابة مطابقة لـ: $spoken"
+                }
+            }
             KeyboardMode.CALCULATOR,
             KeyboardMode.NORMAL -> {
                 val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
@@ -1313,6 +1376,7 @@ class TafkeekInputMethodService : InputMethodService() {
         unscrambleBuffer.clear()
         flagSearchBuffer.clear()
         emojiSearchBuffer.clear()
+        questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
     }
@@ -1647,6 +1711,14 @@ class TafkeekInputMethodService : InputMethodService() {
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
+            KeyboardMode.QUESTIONS -> {
+                verifyComposingBufferAtCursor(ic, questionBuffer)
+                lastQuestionUndo = null
+                questionBuffer.append(text)
+                withInternalEdit { ic.setComposingText(questionBuffer.toString(), 1) }
+                statusMessage = ""
+                updateTopBarAndSuggestions()
+            }
             KeyboardMode.CALCULATOR -> {
                 lastCalcUndo = null
                 withInternalEdit { ic.commitText(text, 1) }
@@ -1881,6 +1953,15 @@ class TafkeekInputMethodService : InputMethodService() {
                 ic.commitText(" ", 1)
                 updateTopBarAndSuggestions()
             }
+            KeyboardMode.QUESTIONS -> {
+                if (questionBuffer.isNotEmpty()) {
+                    questionBuffer.append(" ")
+                    withInternalEdit { ic.setComposingText(questionBuffer.toString(), 1) }
+                    updateTopBarAndSuggestions()
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
             KeyboardMode.CALCULATOR -> {
                 val eval = evaluateBeforeCursor()
                 if (eval != null) {
@@ -1935,6 +2016,15 @@ class TafkeekInputMethodService : InputMethodService() {
             emojiSearchBuffer.deleteCharAt(emojiSearchBuffer.length - 1)
             withInternalEdit {
                 if (emojiSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(emojiSearchBuffer.toString(), 1)
+            }
+            updateTopBarAndSuggestions()
+            return
+        }
+
+        if (prefs.mode == KeyboardMode.QUESTIONS && verifyComposingBufferAtCursor(ic, questionBuffer)) {
+            questionBuffer.deleteCharAt(questionBuffer.length - 1)
+            withInternalEdit {
+                if (questionBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(questionBuffer.toString(), 1)
             }
             updateTopBarAndSuggestions()
             return
@@ -2076,6 +2166,21 @@ class TafkeekInputMethodService : InputMethodService() {
                 emojiSearchBuffer.clear()
                 selectEmojiEntry(top)
                 return
+            }
+        }
+
+        if (prefs.mode == KeyboardMode.QUESTIONS && questionBuffer.isNotEmpty()) {
+            val qText = questionBuffer.toString()
+            val top = QuestionRepository.solve(qText, maxResults = 1).firstOrNull()
+            if (top != null) {
+                withInternalEdit { ic.commitText(top.entry.answer, 1) }
+                lastQuestionUndo = Pair(qText, top.entry.answer)
+                questionBuffer.clear()
+                statusMessage = "❓ ${top.entry.answer}"
+                updateTopBarAndSuggestions()
+                return
+            } else {
+                commitPendingBuffersRaw()
             }
         }
 
@@ -2274,6 +2379,16 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
+    private fun refreshQuestionFromClipboard() {
+        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clipText.isEmpty()) return
+        clipboardQuestionMatches = QuestionRepository.solve(clipText, maxResults = 4)
+        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.QUESTIONS) {
+            updateTopBarAndSuggestions()
+        }
+    }
+
     private fun updateTopBarAndSuggestions() {
         val p = palette()
         val mode = prefs.mode
@@ -2284,6 +2399,7 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
             KeyboardMode.FLAGS -> "⚙️ أعلام"
             KeyboardMode.EMOJIS -> "⚙️ إيموجي"
+            KeyboardMode.QUESTIONS -> "⚙️ أسئلة"
             KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
             KeyboardMode.NORMAL -> "⚙️ عادي"
         }
@@ -2296,6 +2412,7 @@ class TafkeekInputMethodService : InputMethodService() {
             mode == KeyboardMode.UNSCRAMBLE -> "#059669"
             mode == KeyboardMode.FLAGS -> "#0F766E"
             mode == KeyboardMode.EMOJIS -> "#BE185D"
+            mode == KeyboardMode.QUESTIONS -> "#4F46E5"
             mode == KeyboardMode.CALCULATOR -> "#0284C7"
             else -> "#2563EB"
         }
@@ -2888,6 +3005,123 @@ class TafkeekInputMethodService : InputMethodService() {
                     contextBarContent.addView(createInfoLabel(msg, "#F9A8D4"))
                 }
             }
+            KeyboardMode.QUESTIONS -> {
+                val query = questionBuffer.toString()
+                if (query.isNotEmpty()) {
+                    val matches = QuestionRepository.solve(query, maxResults = 5)
+                    if (matches.isEmpty()) {
+                        contextBarContent.addView(createInfoLabel("اكتب كلمات أوضح للسؤال...", "#A5B4FC"))
+                    } else {
+                        val topAns = matches.first().entry.answer
+                        contextBarContent.addView(createActionChip("✅ $topAns", "#4F46E5") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(topAns, 1) }
+                            lastQuestionUndo = Pair(query, topAns)
+                            questionBuffer.clear()
+                            statusMessage = "❓ $topAns"
+                            updateTopBarAndSuggestions()
+                        })
+                        val splitAns = TextSplitter.splitText(topAns, prefs.wordSpacingMode)
+                        contextBarContent.addView(createActionChip("✂ $splitAns", "#0D9488") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(splitAns, 1) }
+                            lastQuestionUndo = Pair(query, splitAns)
+                            questionBuffer.clear()
+                            statusMessage = "❓ $splitAns"
+                            updateTopBarAndSuggestions()
+                        })
+                        for (m in matches.drop(1)) {
+                            contextBarContent.addView(createActionChip(m.entry.answer, "#334155") {
+                                vibrateKey()
+                                withInternalEdit { currentInputConnection?.commitText(m.entry.answer, 1) }
+                                lastQuestionUndo = Pair(query, m.entry.answer)
+                                questionBuffer.clear()
+                                statusMessage = "❓ ${m.entry.answer}"
+                                updateTopBarAndSuggestions()
+                            })
+                        }
+                    }
+                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                        vibrateKey()
+                        currentInputConnection?.commitText("", 1)
+                        questionBuffer.clear()
+                        updateTopBarAndSuggestions()
+                    })
+                } else {
+                    val before = currentInputConnection?.getTextBeforeCursor(160, 0)?.toString()?.trim().orEmpty()
+                    val inlineMatch = if (before.length >= 4) QuestionRepository.solve(before, maxResults = 1).firstOrNull() else null
+                    if (inlineMatch != null) {
+                        val ans = inlineMatch.entry.answer
+                        contextBarContent.addView(createActionChip("⚡ $ans", "#4F46E5") {
+                            vibrateKey()
+                            withInternalEdit {
+                                currentInputConnection?.commitText(
+                                    if (before.endsWith(" ")) ans else " $ans",
+                                    1
+                                )
+                            }
+                            lastQuestionUndo = Pair("", ans)
+                            statusMessage = "❓ $ans"
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    if (clipboardQuestionMatches.isNotEmpty()) {
+                        val top = clipboardQuestionMatches.first().entry.answer
+                        contextBarContent.addView(createActionChip("📋 ✅ $top", "#059669") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(top, 1) }
+                            lastQuestionUndo = Pair("", top)
+                            clipboardQuestionMatches = emptyList()
+                            statusMessage = "❓ $top"
+                            updateTopBarAndSuggestions()
+                        })
+                        val splitTop = TextSplitter.splitText(top, prefs.wordSpacingMode)
+                        contextBarContent.addView(createActionChip("✂ $splitTop", "#0D9488") {
+                            vibrateKey()
+                            withInternalEdit { currentInputConnection?.commitText(splitTop, 1) }
+                            lastQuestionUndo = Pair("", splitTop)
+                            clipboardQuestionMatches = emptyList()
+                            statusMessage = "❓ $splitTop"
+                            updateTopBarAndSuggestions()
+                        })
+                        contextBarContent.addView(createActionChip("✕", "#475569") {
+                            vibrateKey()
+                            clipboardQuestionMatches = emptyList()
+                            updateTopBarAndSuggestions()
+                        })
+                    } else {
+                        contextBarContent.addView(createActionChip("📋 حل الحافظة", "#4F46E5") {
+                            vibrateKey()
+                            refreshQuestionFromClipboard()
+                            if (clipboardQuestionMatches.isEmpty()) {
+                                statusMessage = "لم أجد إجابة في الحافظة"
+                            }
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val undo = lastQuestionUndo
+                    if (undo != null) {
+                        contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
+                            vibrateKey()
+                            val ic = currentInputConnection
+                            if (ic != null) {
+                                val tail = ic.getTextBeforeCursor(undo.second.length, 0)?.toString()
+                                if (tail == undo.second) {
+                                    withInternalEdit { ic.deleteSurroundingText(undo.second.length, 0) }
+                                }
+                            }
+                            lastQuestionUndo = null
+                            statusMessage = ""
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+
+                    val msg = statusMessage.ifEmpty { "اكتب السؤال أو انسخه أو اضغط 🎤" }
+                    contextBarContent.addView(createInfoLabel(msg, "#A5B4FC"))
+                }
+            }
             KeyboardMode.CALCULATOR -> {
                 if (liveMath == null) {
                     val msg = statusMessage.ifEmpty { "اكتب العملية مثل 25*4 ثم اضغط = للحل فوراً" }
@@ -3371,7 +3605,7 @@ class TafkeekInputMethodService : InputMethodService() {
         val row = createRowLayout(rowHeightDp)
         val keys = listOf("ذ", "ء", "ؤ", "ر", "ى", "ة", "و", "ز", "ظ", "د")
         for (k in keys) {
-            val hint = if (isNeon && k == "ى") "ئ" else null
+            val hint = if (k == "ى") "ئ" else null
             val variants = getArabicLongPressVariants(k, hint)
             val view = if (hint != null) {
                 createLetterWithHintKey(k, hint, variants)
@@ -3824,15 +4058,23 @@ class TafkeekInputMethodService : InputMethodService() {
     ) {
         var longPressFired = false
         var longPressRunnable: Runnable? = null
+        var activePopup: PopupWindow? = null
+        var activeVariantButtons: List<Pair<TextView, String>> = emptyList()
 
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     longPressFired = false
-                    if (prefs.fastTouchOnDown) {
+                    activePopup = null
+                    activeVariantButtons = emptyList()
+                    if (prefs.fastTouchOnDown && variants.isNullOrEmpty() && onLongPress == null) {
                         onTap()
                     } else if (!variants.isNullOrEmpty() || onLongPress != null) {
+                        if (prefs.fastTouchOnDown && onLongPress == null) {
+                            // Even with fastTouchOnDown, allow holding "ى" etc. if held past delay, or wait:
+                            // wait until UP for keys with variants so ى -> ئ long press always works!
+                        }
                         val runnable = Runnable {
                             longPressFired = true
                             v.isPressed = false
@@ -3840,7 +4082,9 @@ class TafkeekInputMethodService : InputMethodService() {
                                 onLongPress()
                             } else if (!variants.isNullOrEmpty()) {
                                 vibrateKey()
-                                showVariantsPopup(v, variants)
+                                val shown = showVariantsPopup(v, variants)
+                                activePopup = shown.first
+                                activeVariantButtons = shown.second
                             }
                         }
                         longPressRunnable = runnable
@@ -3849,7 +4093,18 @@ class TafkeekInputMethodService : InputMethodService() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (event.x < -dp(8) || event.x > v.width + dp(8) || event.y < -dp(8) || event.y > v.height + dp(8)) {
+                    if (activePopup != null) {
+                        val rx = event.rawX.toInt()
+                        val ry = event.rawY.toInt()
+                        val p = palette()
+                        for ((btn, _) in activeVariantButtons) {
+                            val loc = IntArray(2)
+                            btn.getLocationOnScreen(loc)
+                            val hit = rx in loc[0]..(loc[0] + btn.width) &&
+                                ry in (loc[1] - dp(24))..(loc[1] + btn.height + dp(24))
+                            btn.background = keyDrawable(if (hit) "#0D9488" else p.keyBg, cornerDp = 8)
+                        }
+                    } else if (event.x < -dp(18) || event.x > v.width + dp(18) || event.y < -dp(18) || event.y > v.height + dp(18)) {
                         v.isPressed = false
                         longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                         longPressRunnable = null
@@ -3861,7 +4116,23 @@ class TafkeekInputMethodService : InputMethodService() {
                     v.isPressed = false
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     longPressRunnable = null
-                    if (!prefs.fastTouchOnDown && !longPressFired) {
+                    val popup = activePopup
+                    if (popup != null && popup.isShowing && activeVariantButtons.isNotEmpty()) {
+                        val rx = event.rawX.toInt()
+                        val ry = event.rawY.toInt()
+                        val matched = activeVariantButtons.firstOrNull { (btn, _) ->
+                            val loc = IntArray(2)
+                            btn.getLocationOnScreen(loc)
+                            rx in loc[0]..(loc[0] + btn.width) &&
+                                ry in (loc[1] - dp(24))..(loc[1] + btn.height + dp(24))
+                        }
+                        if (matched != null) {
+                            handleCharacterKey(matched.second)
+                            popup.dismiss()
+                            activePopup = null
+                            activeVariantButtons = emptyList()
+                        }
+                    } else if (!longPressFired && (!prefs.fastTouchOnDown || !variants.isNullOrEmpty() || onLongPress != null)) {
                         onTap()
                     }
                     true
@@ -3870,6 +4141,9 @@ class TafkeekInputMethodService : InputMethodService() {
                     v.isPressed = false
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     longPressRunnable = null
+                    activePopup?.dismiss()
+                    activePopup = null
+                    activeVariantButtons = emptyList()
                     true
                 }
                 else -> false
@@ -3962,7 +4236,7 @@ class TafkeekInputMethodService : InputMethodService() {
         return combined.ifEmpty { null }
     }
 
-    private fun showVariantsPopup(anchor: View, variants: List<String>) {
+    private fun showVariantsPopup(anchor: View, variants: List<String>): Pair<PopupWindow, List<Pair<TextView, String>>> {
         val p = palette()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3977,6 +4251,7 @@ class TafkeekInputMethodService : InputMethodService() {
         ).apply {
             isOutsideTouchable = true
         }
+        val buttons = mutableListOf<Pair<TextView, String>>()
         for (variant in variants) {
             val btn = TextView(this).apply {
                 text = variant
@@ -3990,6 +4265,7 @@ class TafkeekInputMethodService : InputMethodService() {
                     popup.dismiss()
                 }
             }
+            buttons.add(btn to variant)
             container.addView(
                 btn,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
@@ -3998,6 +4274,7 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
         popup.showAsDropDown(anchor, 0, -anchor.height - dp(50))
+        return popup to buttons
     }
 
     private fun panelLabel(text: String): TextView {

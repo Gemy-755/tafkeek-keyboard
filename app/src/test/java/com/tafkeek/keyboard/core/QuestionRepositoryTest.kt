@@ -1,0 +1,49 @@
+package com.tafkeek.keyboard.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class QuestionRepositoryTest {
+
+    @Test
+    fun answersIslamicHistoryScienceAndRiddlesRegardlessOfPhrasing() {
+        val q1 = QuestionRepository.solve("كم عدد سور القران الكريم؟").firstOrNull()
+        assertEquals("114 سورة", q1?.entry?.answer)
+
+        val q1Alt = QuestionRepository.solve("كام سوره في القران").firstOrNull()
+        assertEquals("114 سورة", q1Alt?.entry?.answer)
+
+        val q2 = QuestionRepository.solve("مين اول الخلفاء الراشدين").firstOrNull()
+        assertEquals("أبو بكر الصديق", q2?.entry?.answer)
+
+        val q3 = QuestionRepository.solve("ما هو الكوكب الاحمر؟").firstOrNull()
+        assertEquals("المريخ", q3?.entry?.answer)
+
+        val q4 = QuestionRepository.solve("ايه هي عمله اليابان").firstOrNull()
+        assertEquals("الين الياباني", q4?.entry?.answer)
+
+        val q5 = QuestionRepository.solve("الرمز الكيميائي للذهب ايه").firstOrNull()
+        assertEquals("Au", q5?.entry?.answer)
+
+        val q6 = QuestionRepository.solve("اللي كلما اخدت منه كبر؟").firstOrNull()
+        assertEquals("الحفرة", q6?.entry?.answer)
+
+        val q7 = QuestionRepository.solve("من اسس علم الجبر").firstOrNull()
+        assertEquals("محمد بن موسى الخوارزمي", q7?.entry?.answer)
+    }
+
+    @Test
+    fun dynamicallyResolvesAnyCountryCapitalFlagsAndMathQuestions() {
+        val cap = QuestionRepository.solve("ما هي عاصمة كازاخستان؟").firstOrNull()
+        assertEquals("أستانا", cap?.entry?.answer)
+
+        val capAlt = QuestionRepository.solve("برمودا عاصمتها ايه").firstOrNull()
+        assertEquals("هاميلتون", capAlt?.entry?.answer)
+
+        val math = QuestionRepository.solve("25 * 4").firstOrNull()
+        assertEquals("100", math?.entry?.answer)
+
+        assertTrue(QuestionRepository.allQuestions.size >= 180)
+    }
+}

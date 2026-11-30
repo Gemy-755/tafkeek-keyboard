@@ -264,31 +264,37 @@ class MainActivity : Activity() {
             val mSplit = choiceChip("تفكيك") { prefs.mode = KeyboardMode.SPLIT; refreshSettingsChips() }
             val mCap = choiceChip("عواصم") { prefs.mode = KeyboardMode.CAPITALS; refreshSettingsChips() }
             val mNormal = choiceChip("عادي") { prefs.mode = KeyboardMode.NORMAL; refreshSettingsChips() }
-            val mCalc = choiceChip("🧮 حاسبة") { prefs.mode = KeyboardMode.CALCULATOR; refreshSettingsChips() }
             modeChips[KeyboardMode.SPLIT] = mSplit
             modeChips[KeyboardMode.CAPITALS] = mCap
             modeChips[KeyboardMode.NORMAL] = mNormal
-            modeChips[KeyboardMode.CALCULATOR] = mCalc
             modeRow1.addView(mSplit, chipParams())
             modeRow1.addView(mCap, chipParams())
             modeRow1.addView(mNormal, chipParams())
-            modeRow1.addView(mCalc, chipParams())
             card.addView(modeRow1, marginParams(bottomDp = 6))
 
             val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val mGame = choiceChip("🎯 أوتوبيس") { prefs.mode = KeyboardMode.WORD_GAME; refreshSettingsChips() }
             val mUnscramble = choiceChip("🧩 مبعثرة") { prefs.mode = KeyboardMode.UNSCRAMBLE; refreshSettingsChips() }
-            val mFlags = choiceChip("🏳️ أعلام") { prefs.mode = KeyboardMode.FLAGS; refreshSettingsChips() }
-            val mEmojis = choiceChip("😀 إيموجي") { prefs.mode = KeyboardMode.EMOJIS; refreshSettingsChips() }
+            val mCalc = choiceChip("🧮 حاسبة") { prefs.mode = KeyboardMode.CALCULATOR; refreshSettingsChips() }
             modeChips[KeyboardMode.WORD_GAME] = mGame
             modeChips[KeyboardMode.UNSCRAMBLE] = mUnscramble
-            modeChips[KeyboardMode.FLAGS] = mFlags
-            modeChips[KeyboardMode.EMOJIS] = mEmojis
+            modeChips[KeyboardMode.CALCULATOR] = mCalc
             modeRow2.addView(mGame, chipParams())
             modeRow2.addView(mUnscramble, chipParams())
-            modeRow2.addView(mFlags, chipParams())
-            modeRow2.addView(mEmojis, chipParams())
-            card.addView(modeRow2, marginParams(bottomDp = 12))
+            modeRow2.addView(mCalc, chipParams())
+            card.addView(modeRow2, marginParams(bottomDp = 6))
+
+            val modeRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val mFlags = choiceChip("🏳️ أعلام") { prefs.mode = KeyboardMode.FLAGS; refreshSettingsChips() }
+            val mEmojis = choiceChip("😀 إيموجي") { prefs.mode = KeyboardMode.EMOJIS; refreshSettingsChips() }
+            val mQuestions = choiceChip("❓ أسئلة") { prefs.mode = KeyboardMode.QUESTIONS; refreshSettingsChips() }
+            modeChips[KeyboardMode.FLAGS] = mFlags
+            modeChips[KeyboardMode.EMOJIS] = mEmojis
+            modeChips[KeyboardMode.QUESTIONS] = mQuestions
+            modeRow3.addView(mFlags, chipParams())
+            modeRow3.addView(mEmojis, chipParams())
+            modeRow3.addView(mQuestions, chipParams())
+            card.addView(modeRow3, marginParams(bottomDp = 12))
 
             card.addView(subLabel("نمط المسافات في التفكيك:"))
             val spacingRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -687,6 +693,7 @@ class MainActivity : Activity() {
                 KeyboardMode.UNSCRAMBLE -> "#059669"
                 KeyboardMode.FLAGS -> "#0F766E"
                 KeyboardMode.EMOJIS -> "#BE185D"
+                KeyboardMode.QUESTIONS -> "#4F46E5"
                 KeyboardMode.CALCULATOR -> "#0284C7"
                 KeyboardMode.NORMAL -> "#2563EB"
             }
