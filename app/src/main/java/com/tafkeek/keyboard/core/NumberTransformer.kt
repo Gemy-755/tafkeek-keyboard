@@ -2,7 +2,8 @@ package com.tafkeek.keyboard.core
 
 enum class NumberTransformMode(val labelAr: String, val shortChipAr: String) {
     NONE("عادي", "🔢 عادي"),
-    REVERSE_SOLID("عكس صريح", "🔁 عكس صريح"),
+    REVERSE_ONLY("عكس رقم", "🔁 عكس"),
+    SOLID_PLUS_REVERSE("عكس صريح", "🔀 صريح+عكس"),
     REVERSE_SPLIT("عكس مفكك", "✂ عكس مفكك"),
     PAIR_DOTS("فواصل خانتين", "🔹 12.46")
 }
@@ -10,7 +11,8 @@ enum class NumberTransformMode(val labelAr: String, val shortChipAr: String) {
 data class NumberTransformResult(
     val sourceSpan: String,
     val digits: String,
-    val reversedSolid: String,
+    val reversedOnly: String,
+    val solidPlusReverse: String,
     val reversedSplit: String,
     val pairDots: String
 )
@@ -22,18 +24,28 @@ object NumberTransformer {
     }
 
     /**
-     * Reverses digits without spaces: e.g. "45" -> "54", "456" -> "654".
+     * Reverses digits: e.g. "45" -> "54", "456" -> "654".
      */
-    fun reverseSolid(digits: String): String {
+    fun reverseOnly(digits: String): String {
         val onlyDigits = digits.filter(::isSupportedDigit)
         return onlyDigits.reversed()
+    }
+
+    /**
+     * Appends the reverse right after the original digits ("رقم عكس صريح"):
+     * e.g. "45" -> "4554", "456" -> "456654".
+     */
+    fun solidPlusReverse(digits: String): String {
+        val onlyDigits = digits.filter(::isSupportedDigit)
+        if (onlyDigits.isEmpty()) return ""
+        return onlyDigits + onlyDigits.reversed()
     }
 
     /**
      * Reverses digits with spaces between each digit: e.g. "456" -> "6 5 4".
      */
     fun reverseSplit(digits: String): String {
-        val rev = reverseSolid(digits)
+        val rev = reverseOnly(digits)
         if (rev.isEmpty()) return ""
         return rev.toCharArray().joinToString(" ")
     }
@@ -51,7 +63,8 @@ object NumberTransformer {
         val onlyDigits = rawDigits.filter(::isSupportedDigit)
         return when (mode) {
             NumberTransformMode.NONE -> onlyDigits
-            NumberTransformMode.REVERSE_SOLID -> reverseSolid(onlyDigits)
+            NumberTransformMode.REVERSE_ONLY -> reverseOnly(onlyDigits)
+            NumberTransformMode.SOLID_PLUS_REVERSE -> solidPlusReverse(onlyDigits)
             NumberTransformMode.REVERSE_SPLIT -> reverseSplit(onlyDigits)
             NumberTransformMode.PAIR_DOTS -> formatPairDots(onlyDigits)
         }
@@ -59,7 +72,7 @@ object NumberTransformer {
 
     /**
      * Evaluates a trailing contiguous digit run before the cursor (at least 2 digits)
-     * so the Number Pad can offer 1-tap reverse & 2-digit dot transforms.
+     * so the Number Pad can offer 1-tap reverse, solid+reverse & 2-digit dot transforms.
      */
     fun evaluateTrailingNumber(textBeforeCursor: String): NumberTransformResult? {
         if (textBeforeCursor.isEmpty()) return null
@@ -73,7 +86,8 @@ object NumberTransformer {
         return NumberTransformResult(
             sourceSpan = span,
             digits = digits,
-            reversedSolid = reverseSolid(digits),
+            reversedOnly = reverseOnly(digits),
+            solidPlusReverse = solidPlusReverse(digits),
             reversedSplit = reverseSplit(digits),
             pairDots = formatPairDots(digits)
         )

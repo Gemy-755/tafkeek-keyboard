@@ -2047,8 +2047,9 @@ class TafkeekInputMethodService : InputMethodService() {
         if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
             val curNumMode = prefs.numberTransformMode
             val nextNumMode = when (curNumMode) {
-                NumberTransformMode.NONE -> NumberTransformMode.REVERSE_SOLID
-                NumberTransformMode.REVERSE_SOLID -> NumberTransformMode.REVERSE_SPLIT
+                NumberTransformMode.NONE -> NumberTransformMode.REVERSE_ONLY
+                NumberTransformMode.REVERSE_ONLY -> NumberTransformMode.SOLID_PLUS_REVERSE
+                NumberTransformMode.SOLID_PLUS_REVERSE -> NumberTransformMode.REVERSE_SPLIT
                 NumberTransformMode.REVERSE_SPLIT -> NumberTransformMode.PAIR_DOTS
                 NumberTransformMode.PAIR_DOTS -> NumberTransformMode.NONE
             }
@@ -2086,17 +2087,21 @@ class TafkeekInputMethodService : InputMethodService() {
                 val beforeCursor = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
                 val numEval = NumberTransformer.evaluateTrailingNumber(beforeCursor)
                 if (numEval != null) {
-                    contextBarContent.addView(createActionChip("🔁 ${numEval.reversedSolid}", "#1D4ED8") {
+                    contextBarContent.addView(createActionChip("🔁 ${numEval.reversedOnly}", "#1D4ED8") {
                         vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSolid) }
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedOnly) }
                     })
-                    contextBarContent.addView(createActionChip("✂ ${numEval.reversedSplit}", "#0F766E") {
+                    contextBarContent.addView(createActionChip("🔀 ${numEval.solidPlusReverse}", "#059669") {
                         vibrateKey()
-                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSplit) }
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.solidPlusReverse) }
                     })
                     contextBarContent.addView(createActionChip("🔹 ${numEval.pairDots}", "#7C3AED") {
                         vibrateKey()
                         currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.pairDots) }
+                    })
+                    contextBarContent.addView(createActionChip("✂ ${numEval.reversedSplit}", "#0F766E") {
+                        vibrateKey()
+                        currentInputConnection?.let { applyNumberTransformBeforeCursor(it, numEval.sourceSpan, numEval.reversedSplit) }
                     })
                 }
             }

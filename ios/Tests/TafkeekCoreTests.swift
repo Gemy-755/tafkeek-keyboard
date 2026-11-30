@@ -65,8 +65,10 @@ final class TafkeekCoreTests: XCTestCase {
     }
 
     func testNumberTransformerAndFlagsSplitSolid() {
-        XCTAssertEqual(NumberTransformer.reverseSolid("45"), "54")
-        XCTAssertEqual(NumberTransformer.reverseSolid("456"), "654")
+        XCTAssertEqual(NumberTransformer.reverseOnly("45"), "54")
+        XCTAssertEqual(NumberTransformer.reverseOnly("456"), "654")
+        XCTAssertEqual(NumberTransformer.solidPlusReverse("45"), "4554")
+        XCTAssertEqual(NumberTransformer.solidPlusReverse("456"), "456654")
         XCTAssertEqual(NumberTransformer.reverseSplit("456"), "6 5 4")
         XCTAssertEqual(NumberTransformer.formatPairDots("124656"), "12.46.56")
 

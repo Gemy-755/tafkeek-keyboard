@@ -7,11 +7,14 @@ import org.junit.Test
 class NumberTransformerTest {
 
     @Test
-    fun reversesTwoAndMultiDigitNumbersSolidAndSplit() {
-        assertEquals("54", NumberTransformer.reverseSolid("45"))
-        assertEquals("654", NumberTransformer.reverseSolid("456"))
+    fun reversesAndBuildsSolidPlusReverse() {
+        assertEquals("54", NumberTransformer.reverseOnly("45"))
+        assertEquals("654", NumberTransformer.reverseOnly("456"))
+        assertEquals("4554", NumberTransformer.solidPlusReverse("45"))
+        assertEquals("456654", NumberTransformer.solidPlusReverse("456"))
         assertEquals("6 5 4", NumberTransformer.reverseSplit("456"))
-        assertEquals("٥٤", NumberTransformer.reverseSolid("٤٥"))
+        assertEquals("٥٤", NumberTransformer.reverseOnly("٤٥"))
+        assertEquals("٤٥٥٤", NumberTransformer.solidPlusReverse("٤٥"))
     }
 
     @Test
@@ -24,11 +27,15 @@ class NumberTransformerTest {
 
     @Test
     fun evaluatesTrailingNumberRunBeforeCursor() {
-        val eval = NumberTransformer.evaluateTrailingNumber("الرقم 124656")
-        assertEquals("124656", eval?.sourceSpan)
-        assertEquals("656421", eval?.reversedSolid)
-        assertEquals("6 5 6 4 2 1", eval?.reversedSplit)
-        assertEquals("12.46.56", eval?.pairDots)
+        val eval = NumberTransformer.evaluateTrailingNumber("الرقم 456")
+        assertEquals("456", eval?.sourceSpan)
+        assertEquals("654", eval?.reversedOnly)
+        assertEquals("456654", eval?.solidPlusReverse)
+        assertEquals("6 5 4", eval?.reversedSplit)
+        assertEquals("45.6", eval?.pairDots)
+
+        val dots = NumberTransformer.evaluateTrailingNumber("124656")
+        assertEquals("12.46.56", dots?.pairDots)
 
         assertNull(NumberTransformer.evaluateTrailingNumber("رقم 5"))
     }

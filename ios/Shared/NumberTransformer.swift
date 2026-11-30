@@ -2,14 +2,16 @@ import Foundation
 
 public enum NumberTransformMode: String, CaseIterable {
     case none = "NONE"
-    case reverseSolid = "REVERSE_SOLID"
+    case reverseOnly = "REVERSE_ONLY"
+    case solidPlusReverse = "SOLID_PLUS_REVERSE"
     case reverseSplit = "REVERSE_SPLIT"
     case pairDots = "PAIR_DOTS"
 
     public var labelAr: String {
         switch self {
         case .none: return "عادي"
-        case .reverseSolid: return "عكس صريح"
+        case .reverseOnly: return "عكس رقم"
+        case .solidPlusReverse: return "عكس صريح"
         case .reverseSplit: return "عكس مفكك"
         case .pairDots: return "فواصل خانتين"
         }
@@ -18,7 +20,8 @@ public enum NumberTransformMode: String, CaseIterable {
     public var shortChipAr: String {
         switch self {
         case .none: return "🔢 عادي"
-        case .reverseSolid: return "🔁 عكس صريح"
+        case .reverseOnly: return "🔁 عكس"
+        case .solidPlusReverse: return "🔀 صريح+عكس"
         case .reverseSplit: return "✂ عكس مفكك"
         case .pairDots: return "🔹 12.46"
         }
@@ -28,7 +31,8 @@ public enum NumberTransformMode: String, CaseIterable {
 public struct NumberTransformResult {
     public let sourceSpan: String
     public let digits: String
-    public let reversedSolid: String
+    public let reversedOnly: String
+    public let solidPlusReverse: String
     public let reversedSplit: String
     public let pairDots: String
 }
@@ -40,13 +44,19 @@ public enum NumberTransformer {
         return (v >= 0x30 && v <= 0x39) || (v >= 0x0660 && v <= 0x0669)
     }
 
-    public static func reverseSolid(_ digits: String) -> String {
+    public static func reverseOnly(_ digits: String) -> String {
         let only = digits.filter { isSupportedDigit($0) }
         return String(only.reversed())
     }
 
+    public static func solidPlusReverse(_ digits: String) -> String {
+        let only = digits.filter { isSupportedDigit($0) }
+        guard !only.isEmpty else { return "" }
+        return only + String(only.reversed())
+    }
+
     public static func reverseSplit(_ digits: String) -> String {
-        let rev = reverseSolid(digits)
+        let rev = reverseOnly(digits)
         guard !rev.isEmpty else { return "" }
         return rev.map { String($0) }.joined(separator: " ")
     }
@@ -68,7 +78,8 @@ public enum NumberTransformer {
         let only = rawDigits.filter { isSupportedDigit($0) }
         switch mode {
         case .none: return only
-        case .reverseSolid: return reverseSolid(only)
+        case .reverseOnly: return reverseOnly(only)
+        case .solidPlusReverse: return solidPlusReverse(only)
         case .reverseSplit: return reverseSplit(only)
         case .pairDots: return formatPairDots(only)
         }
@@ -90,7 +101,8 @@ public enum NumberTransformer {
         return NumberTransformResult(
             sourceSpan: span,
             digits: digits,
-            reversedSolid: reverseSolid(digits),
+            reversedOnly: reverseOnly(digits),
+            solidPlusReverse: solidPlusReverse(digits),
             reversedSplit: reverseSplit(digits),
             pairDots: formatPairDots(digits)
         )

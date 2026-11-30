@@ -1214,9 +1214,10 @@ final class KeyboardViewController: UIInputViewController {
                         self.textDocumentProxy.insertText(out)
                         self.updateTopBar()
                     }
-                    addTopChip("🔁 \(numEval.reversedSolid)", bg: .systemBlue) { applyNum(numEval.reversedSolid) }
-                    addTopChip("✂ \(numEval.reversedSplit)", bg: .systemTeal) { applyNum(numEval.reversedSplit) }
+                    addTopChip("🔁 \(numEval.reversedOnly)", bg: .systemBlue) { applyNum(numEval.reversedOnly) }
+                    addTopChip("🔀 \(numEval.solidPlusReverse)", bg: .systemGreen) { applyNum(numEval.solidPlusReverse) }
                     addTopChip("🔹 \(numEval.pairDots)", bg: .systemPurple) { applyNum(numEval.pairDots) }
+                    addTopChip("✂ \(numEval.reversedSplit)", bg: .systemTeal) { applyNum(numEval.reversedSplit) }
                 }
             }
         }
