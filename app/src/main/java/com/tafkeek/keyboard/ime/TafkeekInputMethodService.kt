@@ -49,9 +49,12 @@ import com.tafkeek.keyboard.core.MathEvalResult
 import com.tafkeek.keyboard.core.MathEvaluator
 import com.tafkeek.keyboard.core.NumberTransformMode
 import com.tafkeek.keyboard.core.NumberTransformer
+import com.tafkeek.keyboard.core.OnlineQuestionSearch
+import com.tafkeek.keyboard.core.QuestionEntry
 import com.tafkeek.keyboard.core.QuestionMatch
 import com.tafkeek.keyboard.core.QuestionRepository
 import com.tafkeek.keyboard.core.SplitPatternMode
+import java.util.concurrent.Executors
 import com.tafkeek.keyboard.core.TextSplitter
 import com.tafkeek.keyboard.core.UnscrambleSolution
 import com.tafkeek.keyboard.core.UnscrambleWordCountFilter
@@ -120,6 +123,12 @@ class TafkeekInputMethodService : InputMethodService() {
     private var lastCopiedQuestionClip: String? = null
     private var dismissedQuestionClip: String? = null
     private var lastQuestionUndo: Pair<String, String>? = null
+    private var onlineQuestionResults: List<QuestionMatch> = emptyList()
+    private var lastOnlineQuery: String = ""
+    private var isOnlineQuestionSearching: Boolean = false
+    private var onlineSearchSeq: Int = 0
+    private var onlineSearchRunnable: Runnable? = null
+    private val searchExecutor = Executors.newSingleThreadExecutor()
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         syncSystemClipboardToHistory()
@@ -520,6 +529,8 @@ class TafkeekInputMethodService : InputMethodService() {
     override fun onDestroy() {
         super.onDestroy()
         runCatching { clipboardManager?.removePrimaryClipChangedListener(clipboardListener) }
+        onlineSearchRunnable?.let { mainHandler.removeCallbacks(it) }
+        runCatching { searchExecutor.shutdownNow() }
         stopDeleteRepeat()
         voiceController.destroy()
     }
@@ -2213,11 +2224,13 @@ class TafkeekInputMethodService : InputMethodService() {
         if (prefs.mode == KeyboardMode.QUESTIONS && questionBuffer.isNotEmpty()) {
             val qText = questionBuffer.toString()
             val top = QuestionRepository.solve(qText, maxResults = 1).firstOrNull()
+                ?: onlineQuestionResults.firstOrNull()?.takeIf { lastOnlineQuery == qText.trim() }
             if (top != null) {
                 val outAns = formatQuestionOut(top.entry.answer)
                 withInternalEdit { ic.commitText(outAns, 1) }
                 lastQuestionUndo = Pair(qText, outAns)
                 questionBuffer.clear()
+                onlineQuestionResults = emptyList()
                 statusMessage = "❓ $outAns"
                 updateTopBarAndSuggestions()
                 return
@@ -2485,6 +2498,44 @@ class TafkeekInputMethodService : InputMethodService() {
         return QuestionRepository.formatAnswer(rawAnswer, prefs.questionAnswerSplit, prefs.wordSpacingMode)
     }
 
+    private fun triggerOnlineQuestionSearch(query: String, forTypedBuffer: Boolean) {
+        val clean = query.trim()
+        if (clean.length < 4) return
+        if (lastOnlineQuery == clean && (onlineQuestionResults.isNotEmpty() || isOnlineQuestionSearching)) {
+            return
+        }
+        val seq = ++onlineSearchSeq
+        lastOnlineQuery = clean
+        isOnlineQuestionSearching = true
+        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.QUESTIONS) {
+            updateTopBarAndSuggestions()
+        }
+        searchExecutor.execute {
+            val online = OnlineQuestionSearch.searchOnline(clean, maxResults = 3).mapIndexed { idx, oa ->
+                QuestionMatch(
+                    entry = QuestionEntry(
+                        question = clean,
+                        answer = oa.answer,
+                        category = oa.source
+                    ),
+                    score = 700 - idx * 50
+                )
+            }
+            mainHandler.post {
+                if (seq != onlineSearchSeq) return@post
+                isOnlineQuestionSearching = false
+                if (forTypedBuffer) {
+                    onlineQuestionResults = online
+                } else if (clean == lastCopiedQuestionClip && clean != dismissedQuestionClip) {
+                    clipboardQuestionMatches = online
+                }
+                if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.QUESTIONS) {
+                    updateTopBarAndSuggestions()
+                }
+            }
+        }
+    }
+
     private fun refreshQuestionFromClipboard(force: Boolean) {
         val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
         val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
@@ -2509,6 +2560,10 @@ class TafkeekInputMethodService : InputMethodService() {
             prefs.mode == KeyboardMode.QUESTIONS -> solved
             isLikelyQuestion && solved.isNotEmpty() && solved.first().score >= 600 -> solved
             else -> emptyList()
+        }
+        if (prefs.mode == KeyboardMode.QUESTIONS && solved.isEmpty() && isLikelyQuestion) {
+            triggerOnlineQuestionSearch(clipText, forTypedBuffer = false)
+            return
         }
         if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.QUESTIONS) {
             updateTopBarAndSuggestions()
@@ -3108,7 +3163,18 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.QUESTIONS -> {
                 val query = questionBuffer.toString()
                 if (query.isNotEmpty()) {
-                    val matches = QuestionRepository.solve(query, maxResults = 5)
+                    val trimmedQ = query.trim()
+                    val localMatches = QuestionRepository.solve(trimmedQ, maxResults = 5)
+                    val activeOnline = if (lastOnlineQuery == trimmedQ) onlineQuestionResults else emptyList()
+                    val matches = if (localMatches.isNotEmpty()) localMatches else activeOnline
+
+                    if (localMatches.isEmpty() && activeOnline.isEmpty() && trimmedQ.length >= 6 && lastOnlineQuery != trimmedQ) {
+                        onlineSearchRunnable?.let { mainHandler.removeCallbacks(it) }
+                        val run = Runnable { triggerOnlineQuestionSearch(trimmedQ, forTypedBuffer = true) }
+                        onlineSearchRunnable = run
+                        mainHandler.postDelayed(run, 420L)
+                    }
+
                     for ((idx, m) in matches.withIndex()) {
                         val formatted = formatQuestionOut(m.entry.answer)
                         val bg = if (idx == 0) "#059669" else "#334155"
@@ -3117,8 +3183,18 @@ class TafkeekInputMethodService : InputMethodService() {
                             withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
                             lastQuestionUndo = Pair(query, formatted)
                             questionBuffer.clear()
+                            onlineQuestionResults = emptyList()
                             statusMessage = "❓ $formatted"
                             updateTopBarAndSuggestions()
+                        })
+                    }
+                    if (isOnlineQuestionSearching) {
+                        contextBarContent.addView(createActionChip("🌐 ...", "#334155") {})
+                    } else if (localMatches.isNotEmpty() || trimmedQ.length >= 4) {
+                        contextBarContent.addView(createActionChip("🌐", "#334155") {
+                            vibrateKey()
+                            lastOnlineQuery = ""
+                            triggerOnlineQuestionSearch(trimmedQ, forTypedBuffer = true)
                         })
                     }
                     contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
@@ -3135,8 +3211,10 @@ class TafkeekInputMethodService : InputMethodService() {
                     })
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
+                        onlineSearchRunnable?.let { mainHandler.removeCallbacks(it) }
                         currentInputConnection?.commitText("", 1)
                         questionBuffer.clear()
+                        onlineQuestionResults = emptyList()
                         updateTopBarAndSuggestions()
                     })
                 } else {
@@ -3171,6 +3249,8 @@ class TafkeekInputMethodService : InputMethodService() {
                             statusMessage = "❓ $ans"
                             updateTopBarAndSuggestions()
                         })
+                    } else if (isOnlineQuestionSearching) {
+                        contextBarContent.addView(createActionChip("🌐 ...", "#334155") {})
                     }
 
                     contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
@@ -3185,6 +3265,15 @@ class TafkeekInputMethodService : InputMethodService() {
                         rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
+
+                    val clipForSearch = lastCopiedQuestionClip
+                    if (!clipForSearch.isNullOrBlank() && clipForSearch != dismissedQuestionClip && !isOnlineQuestionSearching) {
+                        contextBarContent.addView(createActionChip("🌐", "#334155") {
+                            vibrateKey()
+                            lastOnlineQuery = ""
+                            triggerOnlineQuestionSearch(clipForSearch, forTypedBuffer = false)
+                        })
+                    }
 
                     if (clipboardQuestionMatches.isNotEmpty()) {
                         contextBarContent.addView(createActionChip("✕", "#475569") {

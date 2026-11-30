@@ -110,11 +110,12 @@ object QuestionRepository {
         q("كم عدد محيطات العالم؟", "5 محيطات", "عدد المحيطات", category = "جغرافيا"),
         q("ما هو أطول نهر في العالم؟", "نهر النيل", "اطول نهر", "اطول انهار", category = "جغرافيا"),
         q("ما هو أكبر وأغزر نهر في العالم من حيث حجم المياه؟", "نهر الأمازون", "اوسع نهر", "اغزر نهر", "اكبر نهر", category = "جغرافيا"),
-        q("ما هي أكبر دولة في العالم من حيث المساحة؟", "روسيا", "اكبر دوله مساحه", "اكبر دوله في العالم", category = "جغرافيا"),
+        q("ما هي أكبر دولة في العالم من حيث المساحة؟", "روسيا", "اكبر دوله مساحه", "اكبر دوله من حيث المساحه", "اكبر بلد مساحه", category = "جغرافيا"),
         q("ما هي أصغر دولة في العالم؟", "الفاتيكان", "اصغر دوله في العالم", "اصغر دوله", category = "جغرافيا"),
         q("ما هي أكبر دولة عربية من حيث المساحة؟", "الجزائر", "اكبر دوله عربيه مساحه", "اكبر دولة عربية", category = "جغرافيا"),
         q("ما هي أصغر دولة عربية من حيث المساحة؟", "البحرين", "اصغر دوله عربيه", category = "جغرافيا"),
-        q("ما هي أكبر دولة في العالم من حيث عدد السكان؟", "الهند", "اكثر دوله سكانا", "اكبر عدد سكان", category = "جغرافيا"),
+        q("ما هي أكبر دولة في العالم من حيث عدد السكان؟", "الهند", "اكثر دوله سكانا", "اكبر دوله من حيث السكان", "اكبر عدد سكان", "اكبر دوله سكان", category = "جغرافيا"),
+        q("ما هي أكبر دولة في العالم من حيث السكان (تقليدياً / سابقاً)؟", "الصين", "اكثر دوله سكانا", "اكبر دوله من حيث السكان", "اكبر عدد سكان", "اكبر دوله سكان", category = "جغرافيا"),
         q("ما هي أكثر دولة عربية من حيث عدد السكان؟", "مصر", "اكبر دوله عربيه سكانا", category = "جغرافيا"),
         q("ما هي أعلى قمة جبلية في العالم؟", "قمة إيفرست (8848 متراً)", "اعلى قمه", "اعلى جبل", "ايفرست", category = "جغرافيا"),
         q("ما هي أعلى قمة في الوطن العربي؟", "جبل توبقال (المغرب)", "اعلى قمه عربيه", "جبل توبقال", category = "جغرافيا"),
@@ -324,8 +325,8 @@ object QuestionRepository {
         q("كم مدة شوطي مباراة كرة القدم؟", "90 دقيقة (شوطان كل شوط 45 دقيقة)", "مده مباراه كره القدم", "دقائق المباراه", category = "رياضة"),
         q("كم عدد لاعبي فريق كرة السلة في الملعب؟", "5 لاعبين", "لاعبي كره السله", "كم لاعب سله", category = "رياضة"),
         q("كم عدد لاعبي فريق الكرة الطائرة في الملعب؟", "6 لاعبين", "لاعبي الطائره", "كره الطائره", category = "رياضة"),
-        q("ما هو المنتخب الأكثر تتويجاً بكأس العالم لكرة القدم؟", "البرازيل (5 ألقاب)", "اكثر منتخب فاز بكاس العالم", "بطل كاس العالم", category = "رياضة"),
-        q("ما هو النادي الأكثر تتويجاً بدوري أبطال أوروبا؟", "ريال مدريد", "اكثر نادي دوري ابطال اوروبا", "ابطال اوروبا", category = "رياضة"),
+        q("ما هو المنتخب الأكثر تتويجاً بكأس العالم لكرة القدم؟", "البرازيل (5 ألقاب)", "اكثر منتخب فاز بكاس العالم", "اكثر منتخب كاس العالم", category = "رياضة"),
+        q("ما هو النادي الأكثر تتويجاً بدوري أبطال أوروبا؟", "ريال مدريد", "اكثر نادي دوري ابطال اوروبا", "اكثر فريق دوري ابطال اوروبا", category = "رياضة"),
         q("ما هو النادي الأكثر تتويجاً بدوري أبطال أفريقيا؟", "النادي الأهلي المصري", "دوري ابطال افريقيا", "نادي القرن الافريقي", category = "رياضة"),
         q("من هو بطل كأس العالم 2022 في قطر؟", "الأرجنتين", "بطل كاس العالم 2022", "فاز بكاس العالم 2022", category = "رياضة"),
         q("من هو بطل كأس العالم 2018 في روسيا؟", "فرنسا", "بطل كاس العالم 2018", "فاز بكاس العالم 2018", category = "رياضة"),
@@ -333,6 +334,82 @@ object QuestionRepository {
         q("من هو اللاعب الأكثر تتويجاً بالكرة الذهبية (البالون دور)؟", "ليونيل ميسي (8 مرات)", "الكرة الذهبيه", "البالون دور", category = "رياضة"),
         q("في أي دولة أقيمت أول بطولة كأس عالم عام 1930 ومن فاز بها؟", "أوروغواي", "اول كاس عالم", "كاس العالم 1930", category = "رياضة"),
         q("أين نشأت الألعاب الأولمبية القديمة؟", "اليونان (أولمبيا)", "نشات الاولمبياد", "اين اقيمت الاولمبياد", category = "رياضة"),
+        q("من هو اللاعب الوحيد الحاصل على دوري أبطال أوروبا مع 3 أندية مختلفة؟", "كلارنس سيدورف", "دوري ابطال اوروبا 3 انديه", "ثلاث انديه دوري ابطال", "ثلاثه انديه مختلفه", "فاز بدوري الابطال مع 3 انديه", category = "رياضة"),
+        q("من هو الهداف التاريخي لدوري أبطال أوروبا؟", "كريستيانو رونالدو", "هداف دوري ابطال اوروبا", "اكثر اهداف دوري الابطال", category = "رياضة"),
+        q("من هو الهداف التاريخي لبطولة كأس العالم؟", "ميروسلاف كلوزه", "هداف كاس العالم التاريخي", "اكثر من سجل في كاس العالم", category = "رياضة"),
+        q("من هو أكثر مدرب فوزاً بدوري أبطال أوروبا؟", "كارلو أنشيلوتي", "اكثر مدرب دوري ابطال اوروبا", "مدرب فاز بدوري الابطال", category = "رياضة"),
+        q("من هو أكثر لاعب تتويجاً بدوري أبطال أوروبا (6 ألقاب)؟", "باكو خينتو (وشركاه: مودريتش وكارفاخال وكروس وناتشو)", "اكثر لاعب فاز بدوري الابطال", "حقق دوري الابطال 6 مرات", category = "رياضة"),
+        q("من هو اللاعب الأكثر تحقيقاً للبطولات في تاريخ كرة القدم؟", "ليونيل ميسي", "اكثر لاعب تحقيق للبطولات", "اكثر لاعب القاب", category = "رياضة"),
+        q("من هو صاحب أسرع هدف في تاريخ كأس العالم؟", "هاكان شوكور", "اسرع هدف في كاس العالم", category = "رياضة"),
+        q("من هو أول منتخب عربي تأهل لكأس العالم؟", "مصر (1934)", "اول منتخب عربي كاس العالم", category = "رياضة"),
+        q("من هو أول منتخب عربي وأفريقي وصل لنصف نهائي كأس العالم؟", "المغرب (2022)", "اول منتخب عربي نصف نهائي كاس العالم", "نصف نهائي مونديال 2022", category = "رياضة"),
+        q("ما هو أكثر منتخب تتويجاً بكأس أمم أفريقيا؟", "مصر (7 ألقاب)", "اكثر منتخب كاس امم افريقيا", "بطل امم افريقيا", category = "رياضة"),
+        q("ما هو أكثر منتخب تتويجاً بكأس أمم آسيا؟", "اليابان (4 ألقاب)", "اكثر منتخب كاس اسيا", category = "رياضة"),
+        q("ما هو أكثر منتخب تتويجاً بكوبا أمريكا؟", "الأرجنتين (16 لقباً)", "اكثر منتخب كوبا امريكا", category = "رياضة"),
+        q("من هو بطل دوري أبطال أوروبا 2024؟", "ريال مدريد", "بطل دوري ابطال اوروبا 2024", category = "رياضة"),
+        q("من هو بطل دوري أبطال أوروبا 2023؟", "مانشستر سيتي", "بطل دوري ابطال اوروبا 2023", category = "رياضة"),
+
+        // ==================== أسئلة إضافية شاملة (جغرافيا، علوم، تاريخ، ثقافة) ====================
+        q("من هو مكتشف الدورة الدموية الكبرى؟", "ويليام هارفي", "الدوره الدمويه الكبرى", "اكتشف الدوره الدمويه الكبرى", category = "علوم"),
+        q("ما هو أكبر عضو داخلي في جسم الإنسان؟", "الكبد", "اكبر عضو داخلي", category = "علوم"),
+        q("كم عدد فقرات العمود الفقري للإنسان؟", "33 فقرة", "فقرات العمود الفقري", "عدد فقرات الظهر", category = "علوم"),
+        q("كم عدد صمامات القلب عند الإنسان؟", "4 صمامات", "صمامات القلب", category = "علوم"),
+        q("كم عدد فصوص الرئة اليمنى واليسرى؟", "اليمنى 3 فصوص واليسرى فصان", "فصوص الرئه", category = "علوم"),
+        q("ما هو أسرع كوكب يدور حول نفسه في المجموعة الشمسية؟", "المشتري", "اسرع كوكب يدور حول نفسه", category = "علوم"),
+        q("ما هو أبطأ كوكب يدور حول نفسه وتشرق الشمس فيه من الغرب؟", "الزهرة", "تشرق الشمس من الغرب", "يدور عكس اتجاه الكواكب", category = "علوم"),
+        q("ما هو الكوكب الملقب بالتوأم للأرض؟", "الزهرة", "توام الارض", category = "علوم"),
+        q("كم يوماً يستغرق القمر ليدور حول الأرض؟", "27.3 يوماً (الشهر القمري 29.5 يوماً)", "دوران القمر حول الارض", category = "علوم"),
+        q("ما هي المادة التي يتكون منها الألماس والفحم؟", "الكربون", "ماده الالماس", "يتكون الالماس من", category = "علوم"),
+        q("ما هو الغاز المستخدم في إطفاء الحرائق؟", "ثاني أكسيد الكربون", "غاز اطفاء الحرائق", category = "علوم"),
+        q("ما هو الغاز الذي يسبب الضحك (غاز الضحك)؟", "أكسيد النيتروز", "غاز الضحك", category = "علوم"),
+        q("ما هو الفيتامين المسؤول عن تخثر الدم؟", "فيتامين ك (Vitamin K)", "تخثر الدم", "فيتامين تجلط الدم", category = "علوم"),
+        q("ما هو الفيتامين المهم للنظر والعيون؟", "فيتامين أ (Vitamin A)", "فيتامين النظر", "فيتامين العين", category = "علوم"),
+        q("ما هي أكثر فصيلة دم انتشاراً في العالم؟", "فصيلة O موجب (+O)", "اكثر فصيله دم", "اشهر فصيله دم", category = "علوم"),
+        q("ما هي أندر فصيلة دم في العالم؟", "فصيلة AB سالب (-AB) (وفصيلة Rh-null الذهبية)", "اندر فصيله دم", category = "علوم"),
+        q("ما هو أطول نهر في قارة أوروبا؟", "نهر الفولغا", "اطول نهر في اوروبا", category = "جغرافيا"),
+        q("ما هو أطول نهر في قارة آسيا؟", "نهر اليانغتسي", "اطول نهر في اسيا", category = "جغرافيا"),
+        q("ما هو أطول نهر في أمريكا الشمالية؟", "نهر المسيسيبي", "اطول نهر امريكا الشماليه", category = "جغرافيا"),
+        q("ما هي أكبر دولة في قارة أفريقيا مساحة؟", "الجزائر", "اكبر دوله في افريقيا", category = "جغرافيا"),
+        q("ما هي أكبر دولة في قارة أمريكا الجنوبية مساحة؟", "البرازيل", "اكبر دوله امريكا الجنوبيه", category = "جغرافيا"),
+        q("ما هي أكبر دولة في قارة أوروبا مساحة (بعد روسيا)؟", "أوكرانيا", "اكبر دوله اوروبيه", "اكبر دوله في اوروبا", category = "جغرافيا"),
+        q("ما هي الدولة التي تضم أكبر عدد من الجزر في العالم؟", "السويد", "اكثر دوله جزر", "عدد الجزر في العالم", category = "جغرافيا"),
+        q("ما هي أكبر بحيرة في العالم؟", "بحر قزوين", "اكبر بحيره", category = "جغرافيا"),
+        q("ما هي أكبر بحيرة مياه عذبة في العالم من حيث المساحة؟", "بحيرة سوبيريور", "اكبر بحيره عذبه", category = "جغرافيا"),
+        q("ما هي أكبر جزيرة في البحر الأبيض المتوسط؟", "صقلية", "اكبر جزيره البحر المتوسط", category = "جغرافيا"),
+        q("ما هي المدينة المسماة بمدينة السبع تلال؟", "روما", "مدينه السبع تلال", "المدينه الخالده", category = "جغرافيا"),
+        q("ما هي الدولة التي يُطلق عليها بلاد الفضة؟", "الأرجنتين", "بلاد الفضه", category = "جغرافيا"),
+        q("ما هي الدولة التي يُطلق عليها سويسرا الشرق؟", "لبنان", "سويسرا الشرق", category = "جغرافيا"),
+        q("ما هي الدولة التي لها علم غير مستطيل؟", "نيبال", "علم غير مستطيل", "شكل علم مختلف", category = "جغرافيا"),
+        q("ما هي الدولة التي تتوسط علمها نسر يأكل ثعباناً؟", "المكسيك", "علم نسر وثعبان", category = "جغرافيا"),
+        q("ما هي الدولة التي يتوسط علمها شجرة الأرز؟", "لبنان", "علم شجره الارز", category = "جغرافيا"),
+        q("ما هي الدولة التي يتوسط علمها ورقة القيقب؟", "كندا", "علم ورقه قيقب", category = "جغرافيا"),
+        q("ما هو الكوكب ذو المظهر الأزرق الفاتح وأبرد كوكب؟", "أورانوس (ونبتون)", "ابرد كوكب", category = "علوم"),
+        q("من هو قائد المسلمين في معركة القادسية؟", "سعد بن أبي وقاص", "قائد معركه القادسيه", category = "إسلامية"),
+        q("من هو قائد المسلمين في معركة اليرموك؟", "خالد بن الوليد (بإمرة أبو عبيدة بن الجراح)", "قائد معركه اليرموك", category = "إسلامية"),
+        q("من هو قائد المسلمين في معركة نهاوند (فتح الفتوح)؟", "النعمان بن مقرن", "معركه نهاوند", "فتح الفتوح", category = "إسلامية"),
+        q("من هو الصحابي الذي اهتز لموته عرش الرحمن؟", "سعد بن معاذ", "اهتز عرش الرحمن", category = "إسلامية"),
+        q("من هو حواري رسول الله ﷺ؟", "الزبير بن العوام", "حواري رسول الله", "حواري النبي", category = "إسلامية"),
+        q("من هو ساقي الحرمين؟", "العباس بن عبد المطلب", "ساقي الحرمين", category = "إسلامية"),
+        q("من هو أول مولود للمسلمين في المدينة بعد الهجرة؟", "عبد الله بن الزبير", "اول مولود في الاسلام بالمدينه", "اول مولود بعد الهجره", category = "إسلامية"),
+        q("ما هي السورة التي تسمى بني إسرائيل؟", "سورة الإسراء", "سوره بني اسرائيل", category = "إسلامية"),
+        q("ما هي السورة التي تسمى المنجية والمانعة؟", "سورة الملك", "السوره المنجيه", "السوره المانعه", category = "إسلامية"),
+        q("من هو الصحابي الملقب بغسيل الملائكة؟", "حنظلة بن أبي عامر", "غسيل الملائكه", category = "إسلامية"),
+        q("من هو الصحابي الذي كان يُشبه بالنبي ﷺ؟", "جعفر بن أبي طالب (ومصعب بن عمير)", "يشبه النبي", category = "إسلامية"),
+        q("كم مرة حج النبي محمد ﷺ؟", "مرة واحدة (حجة الوداع)", "كم مره حج النبي", "حجه الوداع", category = "إسلامية"),
+        q("كم مرة اعتمر النبي محمد ﷺ؟", "4 مرات (أربع عمرات)", "كم مره اعتمر النبي", category = "إسلامية"),
+        q("من هو مخترع التلسكوب الفلكي المطور (أول من رصد الفضاء به)؟", "غاليليو غاليلي", "مخترع التلسكوب", "غاليليو", category = "تاريخ"),
+        q("من هو مخترع الهاتف المحمول (الجوال)؟", "مارتن كوبر", "مخترع الموبايل", "مخترع الجوال", category = "تقنية"),
+        q("من هو مكتشف الأشعة السينية (X-Ray)؟", "فيلهلم رونتغن", "الاشعه السينيه", category = "علوم"),
+        q("من هو مخترع الدراجة الهوائية؟", "كارل فون درايس", "مخترع الدراجه", category = "تاريخ"),
+        q("من هو مؤسس علم الكيمياء الحديثة؟", "جابر بن حيان", "موسس الكيمياء", "ابو الكيمياء", category = "تاريخ"),
+        q("في أي سنة تم إطلاق أول هاتف آيفون؟", "عام 2007", "اول ايفون", category = "تقنية"),
+        q("في أي عام هبط الإنسان على القمر لأول مرة؟", "عام 1969", "سنه الهبوط على القمر", category = "تاريخ"),
+        q("ما هي أطول حرب في التاريخ؟", "حرب المائة عام (بين إنجلترا وفرنسا - 116 سنة)", "اطول حرب في التاريخ", category = "تاريخ"),
+        q("ما هي أقصر حرب في التاريخ؟", "الحرب الإنجليزية الزنجبارية (38 دقيقة عام 1896)", "اقصر حرب في التاريخ", category = "تاريخ"),
+        q("ما هي اللغة الرسمية في إيران؟", "اللغة الفارسية", "لغه ايران", category = "جغرافيا"),
+        q("ما هي اللغة الرسمية في النمسا؟", "اللغة الألمانية", "لغه النمسا", category = "جغرافيا"),
+        q("ما هي اللغة الرسمية في سويسرا؟", "الألمانية والفرنسية والإيطالية والرومانشية", "لغه سويسرا", category = "جغرافيا"),
+        q("ما هي اللغة الرسمية في إثيوبيا؟", "اللغة الأمهرية", "لغه اثيوبيا", category = "جغرافيا"),
 
         // ==================== ألغاز ذكية وشائعة ومعلومات تقنية ====================
         q("ما هو الشيء الذي كلما أخذت منه كبر؟", "الحفرة", "كلما اخذت منه كبر", "يزيد كلما اخذنا منه", category = "ألغاز"),
@@ -393,30 +470,56 @@ object QuestionRepository {
         val tokens: Set<String>
     )
 
+    private fun canonicalizeToken(raw: String): String {
+        val tok = when (raw) {
+            "ثلاث", "ثلاثه", "ثلاثة" -> "3"
+            "اثنين", "اثنان", "اتنين", "ناديين" -> "2"
+            "اربع", "اربعه", "اربعة" -> "4"
+            "خمس", "خمسه", "خمسة" -> "5"
+            "ست", "سته", "ستة" -> "6"
+            "سبع", "سبعه", "سبعة" -> "7"
+            "ثمان", "ثمانيه", "ثمانية" -> "8"
+            "سكانا" -> "سكان"
+            "مساحته", "مساحتها" -> "مساحه"
+            "اوروبيه" -> "اوروبا"
+            "عربيه" -> "عربي"
+            "مختلفه" -> "مختلف"
+            else -> raw
+        }
+        return if (tok.startsWith("ال") && tok.length > 3) tok.removePrefix("ال") else tok
+    }
+
     private fun extractTokens(text: String): Set<String> {
         val norm = CountryRepository.normalizeArabic(text)
             .replace(Regex("[؟?!.,،:;\"'()\\[\\]{}\\-_]"), " ")
         val rawTokens = norm.split(Regex("\\s+")).filter { it.isNotBlank() }
         val result = LinkedHashSet<String>()
-        for (tok in rawTokens) {
-            if (tok in STOP_WORDS) continue
-            if (tok.length <= 1 && !tok[0].isDigit()) continue
-            result.add(tok)
-            if (tok.startsWith("ال") && tok.length > 3) {
-                val stripped = tok.removePrefix("ال")
-                if (stripped !in STOP_WORDS) result.add(stripped)
-            }
-            if ((tok.startsWith("و") || tok.startsWith("ب") || tok.startsWith("ل")) && tok.length > 3) {
-                val strippedPrefix = tok.drop(1)
-                if (strippedPrefix !in STOP_WORDS) {
-                    result.add(strippedPrefix)
-                    if (strippedPrefix.startsWith("ال") && strippedPrefix.length > 3) {
-                        result.add(strippedPrefix.removePrefix("ال"))
+        for (raw in rawTokens) {
+            if (raw in STOP_WORDS) continue
+            if (raw.length <= 1 && !raw[0].isDigit()) continue
+            val tok = canonicalizeToken(raw)
+            if (tok !in STOP_WORDS && (tok.length > 1 || tok[0].isDigit())) {
+                result.add(tok)
+                if ((tok.startsWith("و") || tok.startsWith("ب") || tok.startsWith("ل")) && tok.length > 3) {
+                    val stripped = canonicalizeToken(tok.drop(1))
+                    if (stripped !in STOP_WORDS && stripped.length > 2) {
+                        result.add(stripped)
                     }
                 }
             }
         }
         return result
+    }
+
+    private fun extractNumbers(text: String): Set<String> {
+        val norm = CountryRepository.normalizeArabic(text)
+        val nums = LinkedHashSet<String>()
+        Regex("\\d+").findAll(norm).forEach { nums.add(it.value) }
+        for (word in norm.split(Regex("\\s+"))) {
+            val mapped = canonicalizeToken(word)
+            if (mapped.length == 1 && mapped[0].isDigit()) nums.add(mapped)
+        }
+        return nums
     }
 
     private val indexedQuestions: List<IndexedQuestion> by lazy {
@@ -520,30 +623,40 @@ object QuestionRepository {
             )
         }
 
-        // 4. Flexible Token & Substring scoring over curated Q&A database
+        // 4. Precision-guarded Token & Substring scoring over curated Q&A database
         val queryTokens = extractTokens(trimmed)
+        val queryNumbers = extractNumbers(trimmed)
         val normClean = normQuery
             .replace(Regex("[؟?!.,،:;\"'()\\[\\]{}]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
+        val queryAsksCountry = normClean.contains("دوله") || normClean.contains("دول") || normClean.contains("بلد")
+        val queryAsksContinent = normClean.contains("قاره") || normClean.contains("قارات")
+        val scopeTokens = listOf("عربي", "افريقيا", "اوروبا", "اسيا", "امريكا")
+
         if (queryTokens.isNotEmpty() || normClean.length >= 3) {
             for (item in indexedQuestions) {
                 var score = 0
+                var strongKeywordHit = false
+                var tokenScoreValue = 0
 
                 // Exact or high-confidence substring keyword match
                 for (kw in item.normKeywords) {
                     if (kw.isEmpty()) continue
                     if (normClean == kw) {
-                        score = maxOf(score, 1400)
-                    } else if (normClean.contains(kw) && kw.length >= 5) {
-                        score = maxOf(score, 950 + minOf(kw.length * 10, 200))
-                    } else if (kw.contains(normClean) && normClean.length >= 5) {
-                        score = maxOf(score, 750)
+                        score = maxOf(score, 1550)
+                        strongKeywordHit = true
+                    } else if (normClean.contains(kw) && kw.length >= 8) {
+                        score = maxOf(score, 1180 + minOf(kw.length * 10, 260))
+                        strongKeywordHit = true
+                    } else if (kw.contains(normClean) && normClean.length >= 8) {
+                        score = maxOf(score, 900)
+                        strongKeywordHit = true
                     }
                 }
 
-                // Token overlap score (handles arbitrary word order / phrasing)
+                // Token overlap score with strict coverage check to avoid partial-topic false answers
                 if (queryTokens.isNotEmpty()) {
                     var hitCount = 0
                     for (qt in queryTokens) {
@@ -555,17 +668,65 @@ object QuestionRepository {
                     }
                     if (hitCount > 0) {
                         val coverage = (hitCount * 100) / queryTokens.size
-                        val tokenScore = hitCount * 220 + coverage * 3
-                        if (hitCount == queryTokens.size && queryTokens.size >= 2) {
-                            score = maxOf(score, tokenScore + 350)
-                        } else if (hitCount >= 2 || (queryTokens.size == 1 && hitCount == 1)) {
-                            score = maxOf(score, tokenScore)
+                        val passesCoverage = when {
+                            queryTokens.size == 1 -> hitCount == 1
+                            queryTokens.size in 2..3 -> hitCount >= 2
+                            else -> coverage >= 55 && hitCount >= 3
+                        }
+                        if (passesCoverage || strongKeywordHit) {
+                            val extraTokensPenalty = maxOf(0, item.tokens.size - hitCount) * 15
+                            val allMatchedBonus = if (hitCount == queryTokens.size && queryTokens.size >= 2) 300 else 0
+                            tokenScoreValue = hitCount * 220 + coverage * 4 + allMatchedBonus - extraTokensPenalty
+                            score = maxOf(score, tokenScoreValue)
                         }
                     }
                 }
 
-                // Require meaningful minimum match so garbage queries don't return random answers
-                if (score >= 420) {
+                if (score > 0) {
+                    // Entity, scope & metric conflict penalties
+                    val itemIsCountry = item.normQuestion.contains("دوله") ||
+                        item.normKeywords.any { it.contains("دوله") || it.contains("بلد") }
+                    val itemIsContinent = item.normQuestion.contains("قاره") ||
+                        item.normKeywords.any { it.contains("قاره") }
+
+                    if (queryAsksCountry && itemIsContinent && !itemIsCountry) {
+                        score -= 900
+                    }
+                    if (queryAsksContinent && itemIsCountry && !itemIsContinent) {
+                        score -= 900
+                    }
+                    for (scopeTok in scopeTokens) {
+                        if (scopeTok !in queryTokens && scopeTok in item.tokens) {
+                            score -= 650
+                        }
+                    }
+                    if ("سكان" in queryTokens && "سكان" !in item.tokens && "نسمه" !in item.tokens) {
+                        score -= 800
+                    }
+                    if ("مساحه" in queryTokens && "مساحه" !in item.tokens) {
+                        score -= 800
+                    }
+                    if ("لاعب" in queryTokens && "لاعب" !in item.tokens && ("نادي" in item.tokens || "منتخب" in item.tokens)) {
+                        score -= 1050
+                    }
+                    if (("نادي" in queryTokens || "منتخب" in queryTokens) &&
+                        "نادي" !in item.tokens && "منتخب" !in item.tokens &&
+                        ("لاعب" in item.tokens || "هداف" in item.tokens)
+                    ) {
+                        score -= 1050
+                    }
+                    if ("مدرب" in queryTokens && "مدرب" !in item.tokens) {
+                        score -= 700
+                    }
+                    if (queryNumbers.isNotEmpty()) {
+                        val itemNumbers = extractNumbers(item.normQuestion + " " + item.normKeywords.joinToString(" "))
+                        if (itemNumbers.isNotEmpty() && queryNumbers.none { it in itemNumbers }) {
+                            score -= 750
+                        }
+                    }
+                }
+
+                if (score >= 480) {
                     matches.add(QuestionMatch(item.entry, score))
                 }
             }

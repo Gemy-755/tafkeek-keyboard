@@ -31,6 +31,30 @@ class QuestionRepositoryTest {
 
         val q7 = QuestionRepository.solve("من اسس علم الجبر").firstOrNull()
         assertEquals("محمد بن موسى الخوارزمي", q7?.entry?.answer)
+
+        // Exact cases reported by user
+        val popResults = QuestionRepository.solve("ما هي اكبر دوله في العالم من حيث السكان")
+        assertEquals("الهند", popResults.firstOrNull()?.entry?.answer)
+        assertTrue(popResults.any { it.entry.answer == "الصين" })
+        assertTrue(popResults.none { it.entry.answer == "روسيا" })
+
+        val area = QuestionRepository.solve("ما هي اكبر دوله في العالم من حيث المساحه").firstOrNull()
+        assertEquals("روسيا", area?.entry?.answer)
+
+        val seedorf = QuestionRepository.solve("من اللاعب الحاصل على دوري ابطال اوروبا مع 3 انديه مختلفه")
+        assertEquals("كلارنس سيدورف", seedorf.firstOrNull()?.entry?.answer)
+        assertTrue(seedorf.none { it.entry.answer == "ريال مدريد" })
+
+        // Unrelated unknown question must return empty instead of false guess (triggers online search)
+        val unknown = QuestionRepository.solve("من اللاعب الذي سجل 99 هدفاً في القمر عام 2099")
+        assertTrue(unknown.isEmpty())
+
+        // Online search parser checks
+        val sampleWikiJson = """
+            {"query":{"pages":{"1":{"index":1,"title":"ويليام هارفي","extract":"ويليام هارفي طبيب إنجليزي وصف الدورة الدموية الكبرى."}}}}
+        """.trimIndent()
+        val parsed = OnlineQuestionSearch.parseWikipediaJson(sampleWikiJson, "من هو مكتشف الدورة الدموية الكبرى؟")
+        assertEquals("ويليام هارفي", parsed.firstOrNull()?.answer)
     }
 
     @Test
