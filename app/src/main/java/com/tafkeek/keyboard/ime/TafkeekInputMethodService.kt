@@ -1763,28 +1763,14 @@ class TafkeekInputMethodService : InputMethodService() {
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.FLAGS -> {
-                verifyComposingBufferAtCursor(ic, flagSearchBuffer)
-                val isLetter = text.all { it.isLetter() }
-                if (isLetter) {
-                    flagSearchBuffer.append(text)
-                    withInternalEdit { ic.setComposingText(flagSearchBuffer.toString(), 1) }
-                } else {
-                    flagSearchBuffer.clear()
-                    withInternalEdit { ic.commitText(text, 1) }
-                }
+                flagSearchBuffer.clear()
+                withInternalEdit { ic.commitText(text, 1) }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.EMOJIS -> {
-                verifyComposingBufferAtCursor(ic, emojiSearchBuffer)
-                val isLetter = text.all { it.isLetter() }
-                if (isLetter) {
-                    emojiSearchBuffer.append(text)
-                    withInternalEdit { ic.setComposingText(emojiSearchBuffer.toString(), 1) }
-                } else {
-                    emojiSearchBuffer.clear()
-                    withInternalEdit { ic.commitText(text, 1) }
-                }
+                emojiSearchBuffer.clear()
+                withInternalEdit { ic.commitText(text, 1) }
                 statusMessage = ""
                 updateTopBarAndSuggestions()
             }
@@ -2003,30 +1989,10 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
             }
             KeyboardMode.FLAGS -> {
-                if (flagSearchBuffer.isNotEmpty()) {
-                    val top = CountryRepository.search(flagSearchBuffer.toString()).firstOrNull()?.country
-                    if (top != null) {
-                        ic.commitText("", 1)
-                        flagSearchBuffer.clear()
-                        selectFlagCountry(top)
-                        return
-                    }
-                    commitPendingBuffersRaw()
-                }
                 ic.commitText(" ", 1)
                 updateTopBarAndSuggestions()
             }
             KeyboardMode.EMOJIS -> {
-                if (emojiSearchBuffer.isNotEmpty()) {
-                    val top = EmojiRepository.search(emojiSearchBuffer.toString()).firstOrNull()?.entry
-                    if (top != null) {
-                        ic.commitText("", 1)
-                        emojiSearchBuffer.clear()
-                        selectEmojiEntry(top)
-                        return
-                    }
-                    commitPendingBuffersRaw()
-                }
                 ic.commitText(" ", 1)
                 updateTopBarAndSuggestions()
             }
@@ -2079,24 +2045,6 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         numberRawBuffer.clear()
         lastFormattedNumber = ""
-
-        if (prefs.mode == KeyboardMode.FLAGS && verifyComposingBufferAtCursor(ic, flagSearchBuffer)) {
-            flagSearchBuffer.deleteCharAt(flagSearchBuffer.length - 1)
-            withInternalEdit {
-                if (flagSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(flagSearchBuffer.toString(), 1)
-            }
-            updateTopBarAndSuggestions()
-            return
-        }
-
-        if (prefs.mode == KeyboardMode.EMOJIS && verifyComposingBufferAtCursor(ic, emojiSearchBuffer)) {
-            emojiSearchBuffer.deleteCharAt(emojiSearchBuffer.length - 1)
-            withInternalEdit {
-                if (emojiSearchBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(emojiSearchBuffer.toString(), 1)
-            }
-            updateTopBarAndSuggestions()
-            return
-        }
 
         if (prefs.mode == KeyboardMode.QUESTIONS && verifyComposingBufferAtCursor(ic, questionBuffer)) {
             questionBuffer.deleteCharAt(questionBuffer.length - 1)
@@ -2223,26 +2171,6 @@ class TafkeekInputMethodService : InputMethodService() {
                 return
             } else {
                 commitPendingBuffersRaw()
-            }
-        }
-
-        if (prefs.mode == KeyboardMode.FLAGS && flagSearchBuffer.isNotEmpty()) {
-            val top = CountryRepository.search(flagSearchBuffer.toString()).firstOrNull()?.country
-            if (top != null) {
-                ic.commitText("", 1)
-                flagSearchBuffer.clear()
-                selectFlagCountry(top)
-                return
-            }
-        }
-
-        if (prefs.mode == KeyboardMode.EMOJIS && emojiSearchBuffer.isNotEmpty()) {
-            val top = EmojiRepository.search(emojiSearchBuffer.toString()).firstOrNull()?.entry
-            if (top != null) {
-                ic.commitText("", 1)
-                emojiSearchBuffer.clear()
-                selectEmojiEntry(top)
-                return
             }
         }
 
@@ -2408,8 +2336,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun refreshFlagsFromClipboard() {
-        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        val clipText = getLatestClipboardText()
         if (clipText.isEmpty()) return
         val flags = CountryRepository.extractFlagEmojis(clipText)
         clipboardFlagsSolution = if (flags.isNotEmpty()) {
@@ -2420,6 +2347,24 @@ class TafkeekInputMethodService : InputMethodService() {
         if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.FLAGS) {
             updateTopBarAndSuggestions()
         }
+    }
+
+    private fun solveFlagsFromClipboardNow() {
+        val clipText = getLatestClipboardText()
+        val res = if (clipText.isNotEmpty()) {
+            CountryRepository.formatFlagsSplitAndSolid(clipText, prefs.wordSpacingMode)
+        } else {
+            null
+        }
+        if (res != null && res.countries.isNotEmpty()) {
+            withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
+            lastFlagsUndo = res.formattedText
+            clipboardFlagsSolution = null
+            statusMessage = "🏳️ ${res.formattedText}"
+        } else {
+            clipboardFlagsSolution = null
+        }
+        updateTopBarAndSuggestions()
     }
 
     private fun selectFlagCountry(country: CountryEntry) {
@@ -2440,8 +2385,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun refreshEmojisFromClipboard() {
-        val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        val clipText = getLatestClipboardText()
         if (clipText.isEmpty()) return
         val emojis = EmojiRepository.extractEmojis(clipText)
         clipboardEmojisSolution = if (emojis.isNotEmpty()) {
@@ -2452,6 +2396,24 @@ class TafkeekInputMethodService : InputMethodService() {
         if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.EMOJIS) {
             updateTopBarAndSuggestions()
         }
+    }
+
+    private fun solveEmojisFromClipboardNow() {
+        val clipText = getLatestClipboardText()
+        val res = if (clipText.isNotEmpty()) {
+            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode)
+        } else {
+            null
+        }
+        if (res != null && res.entries.isNotEmpty()) {
+            withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
+            lastEmojisUndo = res.formattedText
+            clipboardEmojisSolution = null
+            statusMessage = "😀 ${res.formattedText}"
+        } else {
+            clipboardEmojisSolution = null
+        }
+        updateTopBarAndSuggestions()
     }
 
     private fun selectEmojiEntry(entry: EmojiEntry) {
@@ -3035,219 +2997,105 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
             }
             KeyboardMode.FLAGS -> {
-                if (flagSearchBuffer.isNotEmpty()) {
-                    val matches = CountryRepository.search(flagSearchBuffer.toString()).take(6)
-                    for (m in matches) {
-                        contextBarContent.addView(createActionChip("${m.country.flag} ${m.country.nameAr}", "#0F766E") {
-                            vibrateKey()
-                            currentInputConnection?.commitText("", 1)
-                            flagSearchBuffer.clear()
-                            selectFlagCountry(m.country)
-                        })
-                    }
-                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+                val trailingSpanLen = CountryRepository.trailingFlagsLength(before)
+                val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
+                val inlineFlags = if (trailingText.isNotEmpty()) CountryRepository.extractFlagEmojis(trailingText) else emptyList()
+                val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
+                if (inlineRes != null && inlineRes.countries.isNotEmpty()) {
+                    val flagSeq = inlineFlags.joinToString("")
+                    contextBarContent.addView(createActionChip("🏳️ حوّل لـ ${inlineRes.formattedText}", "#0F766E") {
                         vibrateKey()
-                        currentInputConnection?.commitText("", 1)
-                        flagSearchBuffer.clear()
-                        updateTopBarAndSuggestions()
+                        val ic = currentInputConnection
+                        if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
+                            withInternalEdit {
+                                ic.deleteSurroundingText(trailingSpanLen, 0)
+                                ic.commitText(inlineRes.formattedText, 1)
+                            }
+                            lastFlagsUndo = inlineRes.formattedText
+                            statusMessage = "🏳️ $flagSeq ← ${inlineRes.formattedText}"
+                            updateTopBarAndSuggestions()
+                        }
                     })
-                } else if (flagSelectedCountries.isNotEmpty()) {
-                    val c1 = flagSelectedCountries.first()
-                    val split1 = TextSplitter.splitText(c1.nameAr, prefs.wordSpacingMode)
-                    contextBarContent.addView(createInfoLabel("${c1.flag} ← $split1", "#5EEAD4"))
-                    contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
-                        vibrateKey()
-                        withInternalEdit { currentInputConnection?.commitText(split1, 1) }
-                        lastFlagsUndo = split1
-                        flagSelectedCountries.clear()
-                        statusMessage = "🏳️ ${c1.flag} ← $split1"
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("📄 ${c1.nameAr}", "#334155") {
-                        vibrateKey()
-                        withInternalEdit { currentInputConnection?.commitText(c1.nameAr, 1) }
-                        lastFlagsUndo = c1.nameAr
-                        flagSelectedCountries.clear()
-                        statusMessage = "🏳️ ${c1.flag} ← ${c1.nameAr}"
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("✕", "#475569") {
-                        vibrateKey()
-                        flagSelectedCountries.clear()
-                        updateTopBarAndSuggestions()
-                    })
+                }
+
+                val clipRes = clipboardFlagsSolution
+                val solveLabel = if (clipRes != null && clipRes.countries.isNotEmpty()) {
+                    "📋 حل الحافظة ← ${clipRes.formattedText}"
                 } else {
-                    val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
-                    val trailingSpanLen = CountryRepository.trailingFlagsLength(before)
-                    val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
-                    val inlineFlags = if (trailingText.isNotEmpty()) CountryRepository.extractFlagEmojis(trailingText) else emptyList()
-                    val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
-                    if (inlineRes != null && inlineRes.countries.isNotEmpty()) {
-                        val flagSeq = inlineFlags.joinToString("")
-                        contextBarContent.addView(createActionChip("🏳️ حوّل لـ ${inlineRes.formattedText}", "#0F766E") {
-                            vibrateKey()
-                            val ic = currentInputConnection
-                            if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
-                                withInternalEdit {
-                                    ic.deleteSurroundingText(trailingSpanLen, 0)
-                                    ic.commitText(inlineRes.formattedText, 1)
-                                }
-                                lastFlagsUndo = inlineRes.formattedText
-                                statusMessage = "🏳️ $flagSeq ← ${inlineRes.formattedText}"
-                                updateTopBarAndSuggestions()
-                            }
-                        })
-                    }
+                    "📋 حل الحافظة"
+                }
+                contextBarContent.addView(createActionChip(solveLabel, "#059669") {
+                    vibrateKey()
+                    solveFlagsFromClipboardNow()
+                })
 
-                    val clipRes = clipboardFlagsSolution
-                    if (clipRes != null && clipRes.countries.isNotEmpty()) {
-                        val icons = clipRes.countries.joinToString("") { it.flag }
-                        contextBarContent.addView(createActionChip("📋 $icons ← ${clipRes.formattedText}", "#059669") {
-                            vibrateKey()
-                            withInternalEdit { currentInputConnection?.commitText(clipRes.formattedText, 1) }
-                            lastFlagsUndo = clipRes.formattedText
-                            clipboardFlagsSolution = null
-                            statusMessage = "🏳️ ${clipRes.formattedText}"
-                            updateTopBarAndSuggestions()
-                        })
-                    }
-
-                    val undoTxt = lastFlagsUndo
-                    if (undoTxt != null) {
-                        contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
-                            vibrateKey()
-                            val ic = currentInputConnection
-                            if (ic != null) {
-                                val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
-                                if (tail == undoTxt) {
-                                    withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
-                                }
-                            }
-                            lastFlagsUndo = null
-                            statusMessage = ""
-                            updateTopBarAndSuggestions()
-                        })
-                    }
-
-                    val toggleText = if (isFlagsTextSearchOpen) "🏳️ الأعلام" else "⌨️ بحث"
-                    contextBarContent.addView(createActionChip(toggleText, "#334155") {
+                val undoTxt = lastFlagsUndo
+                if (undoTxt != null) {
+                    contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
                         vibrateKey()
-                        isFlagsTextSearchOpen = !isFlagsTextSearchOpen
-                        rebuildKeys()
+                        val ic = currentInputConnection
+                        if (ic != null) {
+                            val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
+                            if (tail == undoTxt) {
+                                withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
+                            }
+                        }
+                        lastFlagsUndo = null
+                        statusMessage = ""
                         updateTopBarAndSuggestions()
                     })
-
-                    if (clipRes == null || clipRes.countries.isEmpty()) {
-                        addCopiedClipboardChipIfAny("#0F766E")
-                    }
                 }
             }
             KeyboardMode.EMOJIS -> {
-                if (emojiSearchBuffer.isNotEmpty()) {
-                    val matches = EmojiRepository.search(emojiSearchBuffer.toString()).take(8)
-                    for (m in matches) {
-                        contextBarContent.addView(createActionChip("${m.entry.emoji} ${m.entry.nameAr}", "#BE185D") {
-                            vibrateKey()
-                            currentInputConnection?.commitText("", 1)
-                            emojiSearchBuffer.clear()
-                            selectEmojiEntry(m.entry)
-                        })
-                    }
-                    contextBarContent.addView(createActionChip("✕", "#475569") {
+                val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+                val trailingSpanLen = EmojiRepository.trailingEmojisLength(before)
+                val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
+                val inlineEmojis = if (trailingText.isNotEmpty()) EmojiRepository.extractEmojis(trailingText) else emptyList()
+                val inlineRes = if (inlineEmojis.isNotEmpty()) EmojiRepository.formatEmojisSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
+                if (inlineRes != null && inlineRes.entries.isNotEmpty()) {
+                    val iconSeq = inlineEmojis.joinToString("")
+                    contextBarContent.addView(createActionChip("😀 حوّل لـ ${inlineRes.formattedText}", "#BE185D") {
                         vibrateKey()
-                        currentInputConnection?.commitText("", 1)
-                        emojiSearchBuffer.clear()
-                        updateTopBarAndSuggestions()
+                        val ic = currentInputConnection
+                        if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
+                            withInternalEdit {
+                                ic.deleteSurroundingText(trailingSpanLen, 0)
+                                ic.commitText(inlineRes.formattedText, 1)
+                            }
+                            lastEmojisUndo = inlineRes.formattedText
+                            statusMessage = "😀 $iconSeq ← ${inlineRes.formattedText}"
+                            updateTopBarAndSuggestions()
+                        }
                     })
-                } else if (emojiSelectedEntries.isNotEmpty()) {
-                    val e1 = emojiSelectedEntries.first()
-                    val split1 = TextSplitter.splitText(e1.nameAr, prefs.wordSpacingMode)
-                    contextBarContent.addView(createInfoLabel("${e1.emoji} ← $split1", "#F9A8D4"))
-                    contextBarContent.addView(createActionChip("✂ $split1", "#0D9488") {
-                        vibrateKey()
-                        withInternalEdit { currentInputConnection?.commitText(split1, 1) }
-                        lastEmojisUndo = split1
-                        emojiSelectedEntries.clear()
-                        statusMessage = "😀 ${e1.emoji} ← $split1"
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("📄 ${e1.nameAr}", "#334155") {
-                        vibrateKey()
-                        withInternalEdit { currentInputConnection?.commitText(e1.nameAr, 1) }
-                        lastEmojisUndo = e1.nameAr
-                        emojiSelectedEntries.clear()
-                        statusMessage = "😀 ${e1.emoji} ← ${e1.nameAr}"
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("✕", "#475569") {
-                        vibrateKey()
-                        emojiSelectedEntries.clear()
-                        updateTopBarAndSuggestions()
-                    })
+                }
+
+                val clipRes = clipboardEmojisSolution
+                val solveLabel = if (clipRes != null && clipRes.entries.isNotEmpty()) {
+                    "📋 حل الحافظة ← ${clipRes.formattedText}"
                 } else {
-                    val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
-                    val trailingSpanLen = EmojiRepository.trailingEmojisLength(before)
-                    val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
-                    val inlineEmojis = if (trailingText.isNotEmpty()) EmojiRepository.extractEmojis(trailingText) else emptyList()
-                    val inlineRes = if (inlineEmojis.isNotEmpty()) EmojiRepository.formatEmojisSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
-                    if (inlineRes != null && inlineRes.entries.isNotEmpty()) {
-                        val iconSeq = inlineEmojis.joinToString("")
-                        contextBarContent.addView(createActionChip("😀 حوّل لـ ${inlineRes.formattedText}", "#BE185D") {
-                            vibrateKey()
-                            val ic = currentInputConnection
-                            if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
-                                withInternalEdit {
-                                    ic.deleteSurroundingText(trailingSpanLen, 0)
-                                    ic.commitText(inlineRes.formattedText, 1)
-                                }
-                                lastEmojisUndo = inlineRes.formattedText
-                                statusMessage = "😀 $iconSeq ← ${inlineRes.formattedText}"
-                                updateTopBarAndSuggestions()
-                            }
-                        })
-                    }
+                    "📋 حل الحافظة"
+                }
+                contextBarContent.addView(createActionChip(solveLabel, "#059669") {
+                    vibrateKey()
+                    solveEmojisFromClipboardNow()
+                })
 
-                    val clipRes = clipboardEmojisSolution
-                    if (clipRes != null && clipRes.entries.isNotEmpty()) {
-                        val icons = clipRes.entries.joinToString("") { it.emoji }
-                        contextBarContent.addView(createActionChip("📋 $icons ← ${clipRes.formattedText}", "#059669") {
-                            vibrateKey()
-                            withInternalEdit { currentInputConnection?.commitText(clipRes.formattedText, 1) }
-                            lastEmojisUndo = clipRes.formattedText
-                            clipboardEmojisSolution = null
-                            statusMessage = "😀 ${clipRes.formattedText}"
-                            updateTopBarAndSuggestions()
-                        })
-                    }
-
-                    val undoTxt = lastEmojisUndo
-                    if (undoTxt != null) {
-                        contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
-                            vibrateKey()
-                            val ic = currentInputConnection
-                            if (ic != null) {
-                                val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
-                                if (tail == undoTxt) {
-                                    withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
-                                }
-                            }
-                            lastEmojisUndo = null
-                            statusMessage = ""
-                            updateTopBarAndSuggestions()
-                        })
-                    }
-
-                    val toggleText = if (isEmojisTextSearchOpen) "😀 الإيموجي" else "⌨️ بحث"
-                    contextBarContent.addView(createActionChip(toggleText, "#334155") {
+                val undoTxt = lastEmojisUndo
+                if (undoTxt != null) {
+                    contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
                         vibrateKey()
-                        isEmojisTextSearchOpen = !isEmojisTextSearchOpen
-                        rebuildKeys()
+                        val ic = currentInputConnection
+                        if (ic != null) {
+                            val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
+                            if (tail == undoTxt) {
+                                withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
+                            }
+                        }
+                        lastEmojisUndo = null
+                        statusMessage = ""
                         updateTopBarAndSuggestions()
                     })
-
-                    if (clipRes == null || clipRes.entries.isEmpty()) {
-                        addCopiedClipboardChipIfAny("#BE185D")
-                    }
                 }
             }
             KeyboardMode.QUESTIONS -> {
@@ -3628,14 +3476,6 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun rebuildKeys() {
         keysContainer.removeAllViews()
-        if (prefs.mode == KeyboardMode.FLAGS && !isFlagsTextSearchOpen && currentPage != LayoutPage.NUMBERS && currentPage != LayoutPage.SYMBOLS) {
-            buildFlagsPickerGrid()
-            return
-        }
-        if (prefs.mode == KeyboardMode.EMOJIS && !isEmojisTextSearchOpen && currentPage != LayoutPage.NUMBERS && currentPage != LayoutPage.SYMBOLS) {
-            buildEmojisPickerGrid()
-            return
-        }
         when (currentPage) {
             LayoutPage.ARABIC -> buildArabicKeyboard()
             LayoutPage.ENGLISH -> buildEnglishKeyboard()
