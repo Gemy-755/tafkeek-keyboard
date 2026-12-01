@@ -22,4 +22,14 @@ class NumberTransformerTest {
         assertEquals("12", NumberTransformer.formatPairDots("12"))
         assertEquals("1", NumberTransformer.formatPairDots("1"))
     }
+
+    @Test
+    fun repeatsDigitsTwoThreeFourAndCustomTimes() {
+        assertEquals("2525", NumberTransformer.transformDigits("25", NumberTransformMode.REPEAT_2))
+        assertEquals("252525", NumberTransformer.transformDigits("25", NumberTransformMode.REPEAT_3))
+        assertEquals("25252525", NumberTransformer.transformDigits("25", NumberTransformMode.REPEAT_4))
+        assertEquals("2525252525", NumberTransformer.transformDigits("25", NumberTransformMode.REPEAT_CUSTOM, 5))
+        assertEquals("٤٥٤٥", NumberTransformer.transformDigits("٤٥", NumberTransformMode.REPEAT_2))
+        assertEquals("", NumberTransformer.repeatDigits("", 3))
+    }
 }

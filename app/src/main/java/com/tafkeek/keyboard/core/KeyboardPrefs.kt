@@ -149,6 +149,12 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putString(KEY_NUMBER_TRANSFORM_MODE, value.name).apply()
         }
 
+    var numberRepeatCount: Int
+        get() = prefs.getInt(KEY_NUMBER_REPEAT_COUNT, 5).coerceIn(2, 20)
+        set(value) {
+            prefs.edit().putInt(KEY_NUMBER_REPEAT_COUNT, value.coerceIn(2, 20)).apply()
+        }
+
     var wordGameAutoInsert: Boolean
         get() = prefs.getBoolean(KEY_WORD_GAME_AUTO_INSERT, false)
         set(value) {
@@ -264,6 +270,7 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_AUTO_REPLACE_CAPITAL = "auto_replace_capital"
         private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
         private const val KEY_NUMBER_TRANSFORM_MODE = "number_transform_mode"
+        private const val KEY_NUMBER_REPEAT_COUNT = "number_repeat_count"
         private const val KEY_WORD_GAME_AUTO_INSERT = "word_game_auto_insert"
         private const val KEY_QUESTION_ANSWER_SPLIT = "question_answer_split"
         private const val KEY_GAME_COUNT_PREFIX = "game_count_"

@@ -1475,7 +1475,11 @@ class TafkeekInputMethodService : InputMethodService() {
         verifyNumberBufferAtCursor(ic)
         lastNumberUndo = null
         numberRawBuffer.append(digitText[0])
-        val nextFormatted = NumberTransformer.transformDigits(numberRawBuffer.toString(), mode)
+        val nextFormatted = NumberTransformer.transformDigits(
+            numberRawBuffer.toString(),
+            mode,
+            prefs.numberRepeatCount
+        )
         withInternalEdit {
             ic.beginBatchEdit()
             try {
@@ -1502,7 +1506,11 @@ class TafkeekInputMethodService : InputMethodService() {
         val nextFormatted = if (numberRawBuffer.isEmpty()) {
             ""
         } else {
-            NumberTransformer.transformDigits(numberRawBuffer.toString(), prefs.numberTransformMode)
+            NumberTransformer.transformDigits(
+                numberRawBuffer.toString(),
+                prefs.numberTransformMode,
+                prefs.numberRepeatCount
+            )
         }
         withInternalEdit {
             ic.beginBatchEdit()
@@ -2706,18 +2714,27 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
 
-        // Number Pad & Calculator: direct 4-mode selector ([عادي] [عكس] [عكس صريح] [خانتين .]), no word suggestions
+        // Number Pad & Calculator: direct mode selector ([عادي] [عكس] [عكس صريح] [خانتين .] [تدبيل ×2/×3/×4/×N]), no word suggestions
         if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
             val numModes = listOf(
                 NumberTransformMode.NONE,
                 NumberTransformMode.REVERSE_ONLY,
                 NumberTransformMode.SOLID_PLUS_REVERSE,
-                NumberTransformMode.PAIR_DOTS
+                NumberTransformMode.PAIR_DOTS,
+                NumberTransformMode.REPEAT_2,
+                NumberTransformMode.REPEAT_3,
+                NumberTransformMode.REPEAT_4,
+                NumberTransformMode.REPEAT_CUSTOM
             )
             for (nm in numModes) {
                 val active = prefs.numberTransformMode == nm
                 val bg = if (active) "#0F766E" else "#2A2C30"
-                contextBarContent.addView(createActionChip(nm.labelAr, bg) {
+                val label = if (nm == NumberTransformMode.REPEAT_CUSTOM) {
+                    "تدبيل ×${prefs.numberRepeatCount}"
+                } else {
+                    nm.labelAr
+                }
+                contextBarContent.addView(createActionChip(label, bg) {
                     vibrateKey()
                     prefs.numberTransformMode = nm
                     numberRawBuffer.clear()
@@ -2725,6 +2742,26 @@ class TafkeekInputMethodService : InputMethodService() {
                     statusMessage = ""
                     updateTopBarAndSuggestions()
                 })
+                if (nm == NumberTransformMode.REPEAT_CUSTOM && active) {
+                    contextBarContent.addView(createActionChip("−", "#334155") {
+                        vibrateKey()
+                        if (prefs.numberRepeatCount > 2) {
+                            prefs.numberRepeatCount -= 1
+                        }
+                        numberRawBuffer.clear()
+                        lastFormattedNumber = ""
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("+", "#334155") {
+                        vibrateKey()
+                        if (prefs.numberRepeatCount < 20) {
+                            prefs.numberRepeatCount += 1
+                        }
+                        numberRawBuffer.clear()
+                        lastFormattedNumber = ""
+                        updateTopBarAndSuggestions()
+                    })
+                }
             }
 
             if (liveMath != null) {
