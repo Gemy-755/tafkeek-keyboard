@@ -1383,19 +1383,35 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
             }
             KeyboardMode.QUESTIONS -> {
-                val top = QuestionRepository.solve(spoken, maxResults = 1).firstOrNull()
-                if (top != null) {
-                    val outAns = formatQuestionOut(top.entry.answer)
+                val spokenClean = spoken.trim()
+                val topLocal = QuestionRepository.solve(spokenClean, maxResults = 1)
+                    .firstOrNull()
+                    ?.takeIf { it.score >= 1200 }
+                if (topLocal != null) {
+                    val outAns = formatQuestionOut(topLocal.entry.answer)
                     questionBuffer.clear()
                     ic.finishComposingText()
                     ic.commitText(outAns, 1)
-                    lastQuestionUndo = Pair(spoken, outAns)
+                    lastQuestionUndo = Pair(spokenClean, outAns)
                     statusMessage = "❓ $outAns"
+                } else if (spokenClean.length >= 4) {
+                    questionBuffer.clear()
+                    questionBuffer.append(spokenClean)
+                    ic.finishComposingText()
+                    onlineQuestionResults = emptyList()
+                    preferOnlineForQuery = spokenClean
+                    lastOnlineQuery = ""
+                    statusMessage = "🌐 جاري البحث: $spokenClean"
+                    triggerOnlineQuestionSearch(
+                        spokenClean,
+                        forTypedBuffer = true,
+                        bypassCache = true,
+                        autoCommitOnVoiceResult = true
+                    )
                 } else {
                     questionBuffer.clear()
-                    questionBuffer.append(spoken)
-                    ic.setComposingText(spoken, 1)
-                    statusMessage = "لم أجد إجابة مطابقة لـ: $spoken"
+                    questionBuffer.append(spokenClean)
+                    statusMessage = "لم أجد إجابة مطابقة لـ: $spokenClean"
                 }
             }
             KeyboardMode.CALCULATOR,
@@ -2515,7 +2531,8 @@ class TafkeekInputMethodService : InputMethodService() {
     private fun triggerOnlineQuestionSearch(
         query: String,
         forTypedBuffer: Boolean,
-        bypassCache: Boolean = false
+        bypassCache: Boolean = false,
+        autoCommitOnVoiceResult: Boolean = false
     ) {
         val clean = query.trim()
         if (clean.length < 4) return
@@ -2542,7 +2559,23 @@ class TafkeekInputMethodService : InputMethodService() {
             mainHandler.post {
                 if (seq != onlineSearchSeq) return@post
                 isOnlineQuestionSearching = false
-                if (forTypedBuffer) {
+                if (autoCommitOnVoiceResult && forTypedBuffer &&
+                    prefs.mode == KeyboardMode.QUESTIONS &&
+                    questionBuffer.toString().trim() == clean
+                ) {
+                    if (online.isNotEmpty()) {
+                        val outAns = formatQuestionOut(online.first().entry.answer)
+                        withInternalEdit { currentInputConnection?.commitText(outAns, 1) }
+                        lastQuestionUndo = Pair(clean, outAns)
+                        questionBuffer.clear()
+                        onlineQuestionResults = emptyList()
+                        preferOnlineForQuery = ""
+                        statusMessage = "❓ $outAns"
+                    } else {
+                        onlineQuestionResults = emptyList()
+                        statusMessage = "لم أجد إجابة لـ: $clean"
+                    }
+                } else if (forTypedBuffer) {
                     onlineQuestionResults = online
                 } else if (clean == lastCopiedQuestionClip && clean != dismissedQuestionClip) {
                     clipboardQuestionMatches = online

@@ -45,6 +45,13 @@ class QuestionRepositoryTest {
         assertEquals("كلارنس سيدورف", seedorf.firstOrNull()?.entry?.answer)
         assertTrue(seedorf.none { it.entry.answer == "ريال مدريد" })
 
+        // Landmark location vs property disambiguation & specific-year award vs overall leader
+        assertEquals("باريس (فرنسا)", QuestionRepository.solve("اين يوجد برج ايفل").firstOrNull()?.entry?.answer)
+        assertTrue(QuestionRepository.solve("ما هو ارتفاع برج ايفيل").isEmpty())
+        assertEquals("ليونيل ميسي (8 مرات)", QuestionRepository.solve("من اللاعب الاكثر تتويجا بالكرة الذهبية").firstOrNull()?.entry?.answer)
+        assertTrue(QuestionRepository.solve("من الفائز بالكره الذهبيه 1996").isEmpty())
+        assertTrue(QuestionRepository.solve("من الفائز بالكره الذهبيبه 1996").isEmpty())
+
         // Unrelated unknown question must return empty instead of false guess (triggers online search)
         val unknown = QuestionRepository.solve("من اللاعب الذي سجل 99 هدفاً في القمر عام 2099")
         assertTrue(unknown.isEmpty())
@@ -127,6 +134,12 @@ class QuestionRepositoryTest {
         val cleanHeight = OnlineQuestionSearch.parseBingHtml(noisyBingHtml, "ما هو ارتفاع برج ايفيل؟")
         assertEquals("324 م", cleanHeight.firstOrNull()?.answer)
         assertTrue(cleanHeight.none { it.answer.contains("Kopitiam") || it.answer == "باريس" })
+
+        val ballon1996WikiJson = """
+            {"query":{"pages":{"1":{"index":1,"title":"جائزة الكرة الذهبية 1996","extract":"جائزة الكرة الذهبية 1996، جائزة سنوية تُعطى لأفضل لاعب كرة القدم في العالم من طرف مجلة فرانس فوتبول الفرنسية، وفاز بالجائزة في 1996 اللاعب الألماني ماتياس زامر لاعب بوروسيا دورتموند."}}}}
+        """.trimIndent()
+        val ballonAns = OnlineQuestionSearch.parseWikipediaJson(ballon1996WikiJson, "من الفائز بالكره الذهبيبه 1996")
+        assertEquals("ماتياس زامر", ballonAns.firstOrNull()?.answer)
     }
 
     @Test

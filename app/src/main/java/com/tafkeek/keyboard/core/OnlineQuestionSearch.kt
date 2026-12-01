@@ -343,6 +343,12 @@ object OnlineQuestionSearch {
             }
         }
 
+        // If query specifies a 4-digit year (e.g. "1996"), candidate must mention that year
+        val queryYears = Regex("\\b(1\\d{3}|20\\d{2})\\b").findAll(rawQuery).map { it.value }.toList()
+        if (queryYears.isNotEmpty() && queryYears.none { combined.contains(it) }) {
+            return false
+        }
+
         // Verify topic overlap with the core subject of the question
         val subjects = extractSubjectKeywords(rawQuery)
         if (subjects.isEmpty()) return true
@@ -363,6 +369,15 @@ object OnlineQuestionSearch {
         return CountryRepository.normalizeArabic(rawQuery)
             .replace(Regex("[؟?!.,،:;\"'()\\[\\]{}]"), " ")
             .split(Regex("\\s+"))
+            .map { tok ->
+                when {
+                    tok.length > 4 && (tok.startsWith("بال") || tok.startsWith("وال") || tok.startsWith("كال") || tok.startsWith("فال")) ->
+                        tok.drop(1)
+                    tok.length > 4 && tok.startsWith("لل") ->
+                        "ال" + tok.drop(2)
+                    else -> tok
+                }
+            }
             .filter { tok ->
                 tok.length >= 2 && tok !in QUESTION_FILLERS && tok !in METRIC_STOP_WORDS
             }
@@ -456,7 +471,9 @@ object OnlineQuestionSearch {
             normQ.contains("من هو") || normQ.contains("من هي") ||
             normQ.contains("اللاعب") || normQ.contains("مخترع") ||
             normQ.contains("مؤلف") || normQ.contains("مكتشف") ||
-            normQ.contains("موسس") || normQ.contains("رئيس") || normQ.contains("ملك")
+            normQ.contains("موسس") || normQ.contains("رئيس") || normQ.contains("ملك") ||
+            normQ.contains("فائز") || normQ.contains("فاز") ||
+            normQ.contains("توج") || normQ.contains("حصل") || normQ.contains("بطل")
 
         val direct = mutableListOf<OnlineAnswer>()
         val fallback = mutableListOf<OnlineAnswer>()
@@ -497,14 +514,22 @@ object OnlineQuestionSearch {
             }
         }
 
-        // 3. People ("من هو مخترع المصباح الكهربائي" -> "توماس إديسون")
-        if (asksWho &&
-            cleanTitle.isNotEmpty() &&
-            !isQuestionTitle(cleanTitle) &&
-            !titleEchoesQuery(cleanTitle, rawQuery) &&
-            cleanTitle.split(' ').size in 1..5
-        ) {
-            direct.add(OnlineAnswer(cleanTitle, source))
+        // 3. People / Winners ("من هو مخترع المصباح الكهربائي" -> "توماس إديسون", "من الفائز بالكرة الذهبية 1996" -> "ماتياس زامر")
+        if (asksWho) {
+            if (cleanTitle.isNotEmpty() &&
+                !isQuestionTitle(cleanTitle) &&
+                !titleEchoesQuery(cleanTitle, rawQuery) &&
+                cleanTitle.split(' ').size in 1..5
+            ) {
+                direct.add(OnlineAnswer(cleanTitle, source))
+            }
+            if (cleanSnippet.isNotEmpty()) {
+                extractPersonFromSnippet(cleanSnippet, rawQuery)?.let { person ->
+                    if (!titleEchoesQuery(person, rawQuery)) {
+                        direct.add(OnlineAnswer(person, source))
+                    }
+                }
+            }
         }
 
         // 4. Non-echoing encyclopedic entity titles (e.g. "ما هي عاصمة كينيا" -> title "نيروبي - ويكيبيديا")
@@ -559,8 +584,18 @@ object OnlineQuestionSearch {
 
         val parts = bestSentence.split('،').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isNotEmpty()) {
+            val queryYears = Regex("\\b(1\\d{3}|20\\d{2})\\b").findAll(rawQuery).map { it.value }.toList()
+            val bestIdx = parts.indices.maxByOrNull { idx ->
+                val p = parts[idx]
+                val normP = CountryRepository.normalizeArabic(p)
+                var s = queryKeywords.count { normP.contains(it) } * 10
+                if (queryYears.any { p.contains(it) }) s += 25
+                if (p.contains("فاز") || p.contains("تُوج") || p.contains("توج") || p.contains("يبلغ") || p.contains("اخترع")) s += 12
+                s
+            } ?: 0
             val sb = StringBuilder()
-            for (part in parts) {
+            for (idx in bestIdx until parts.size) {
+                val part = parts[idx]
                 val candidate = if (sb.isEmpty()) part else "${sb}، $part"
                 if (candidate.length <= 78) {
                     if (sb.isNotEmpty()) sb.append("، ")
@@ -575,6 +610,44 @@ object OnlineQuestionSearch {
         val cut = bestSentence.take(75)
         val lastSpace = cut.lastIndexOf(' ')
         return if (lastSpace > 25) cut.substring(0, lastSpace) else cut
+    }
+
+    private fun extractPersonFromSnippet(snippet: String, rawQuery: String): String? {
+        val queryYears = Regex("\\b(1\\d{3}|20\\d{2})\\b").findAll(rawQuery).map { it.value }.toList()
+        for (yr in queryYears) {
+            // Pattern A: "ماتياس زامر (1996)" or "ماتياس زامر ( 1996 )"
+            val parenMatch = Regex(
+                "(?:^|[\\s،و:])([\\u0600-\\u06FF]{2,}(?:\\s+[\\u0600-\\u06FF]{2,}){1,2})\\s*\\(\\s*$yr\\s*\\)"
+            ).find(snippet)
+            val parenName = parenMatch?.groupValues?.get(1)?.trim()
+            if (!parenName.isNullOrEmpty() && !parenName.startsWith("في ") && !parenName.startsWith("عام ")) {
+                return parenName
+            }
+        }
+
+        // Pattern B: "فاز بالجائزة في 1996 اللاعب الألماني ماتياس زامر لاعب بوروسيا دورتموند"
+        val verbRegex = Regex(
+            "(?:فاز|تُوج|توج|حصل|ظفر|اخترع|اكتشف|أسس|اسس)(?:ه|ها|ت)?\\s+(?:بها\\s+|بالجائزة\\s+|باللقب\\s+|بها\\s+)?(?:في\\s+(?:عام\\s+|سنة\\s+)?\\d{4}\\s+|عام\\s+\\d{4}\\s+)?([\\u0600-\\u06FF\\s]{4,60}?)(?:\\s*(?:،|\\.|\\(|لاعب\\s+ب|نجم\\s+ب|من\\s+أجل|بعد\\s+|$))"
+        )
+        val roleDescriptors = setOf(
+            "اللاعب", "النجم", "المدافع", "المهاجم", "الحارس", "الوسط", "المنتخب", "النادي",
+            "الامريكي", "الأمريكي", "البريطاني", "الفرنسي", "الالماني", "الألماني",
+            "الاسباني", "الإسباني", "الايطالي", "الإيطالي", "البرازيلي", "الارجنتيني", "الأرجنتيني",
+            "الهولندي", "البرتغالي", "المصري", "العربي", "الدولي", "السويدي", "العالم", "المهندس", "الطبيب"
+        )
+        for (m in verbRegex.findAll(snippet)) {
+            val rawPhrase = m.groupValues[1].trim()
+            val words = rawPhrase.split(Regex("\\s+")).filter { it.length >= 2 }
+            val filtered = words.dropWhile { w ->
+                CountryRepository.normalizeArabic(w) in roleDescriptors || w in roleDescriptors
+            }
+            if (filtered.size in 2..3) {
+                return filtered.joinToString(" ")
+            } else if (filtered.size > 3) {
+                return filtered.take(2).joinToString(" ")
+            }
+        }
+        return null
     }
 
     private fun isMetaFillerSentence(sentence: String): Boolean {
