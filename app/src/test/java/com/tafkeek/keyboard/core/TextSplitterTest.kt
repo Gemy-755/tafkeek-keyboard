@@ -130,4 +130,24 @@ class TextSplitterTest {
             TextSplitter.findNthTrailingWordBeforeSpaces("السلام  عليكم  ", 2)
         )
     }
+
+    @Test
+    fun solidAndSplitWritesSolidFollowedBySplit() {
+        assertEquals(
+            "مصر م ص ر",
+            TextSplitter.splitText("مصر", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.SOLID_AND_SPLIT)
+        )
+        assertEquals(
+            "مصر  م ص ر",
+            TextSplitter.splitText("مصر", WordSpacingMode.DOUBLE_SPACE, SplitPatternMode.SOLID_AND_SPLIT)
+        )
+        assertEquals(
+            "السلام عليكم ا ل س ل ا م ع ل ي ك م",
+            TextSplitter.splitText("السلام عليكم", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.SOLID_AND_SPLIT)
+        )
+        assertEquals(
+            "مصر م ص ر\nتونس ت و ن س",
+            TextSplitter.splitText("مصر\nتونس", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.SOLID_AND_SPLIT)
+        )
+    }
 }

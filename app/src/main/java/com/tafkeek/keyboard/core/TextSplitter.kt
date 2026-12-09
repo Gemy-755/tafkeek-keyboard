@@ -10,14 +10,18 @@ enum class WordSpacingMode {
 
 enum class SplitPatternMode(val labelAr: String) {
     ALL_SPLIT("كله مفكك"),
+    SOLID_AND_SPLIT("صريح ومفكك"),
     FIRST_SOLID_REST_SPLIT("أول صريح + مفكك"),
     ALL_SPLIT_LAST_SOLID("مفكك + آخر صريح"),
     FIRST_SPLIT_REST_SOLID("أول مفكك + صريح");
 
+    val usesWordCount: Boolean
+        get() = this != ALL_SPLIT && this != SOLID_AND_SPLIT
+
     fun displayLabel(wordCount: Int): String {
         val n = wordCount.coerceIn(1, 10)
         return when (this) {
-            ALL_SPLIT -> labelAr
+            ALL_SPLIT, SOLID_AND_SPLIT -> labelAr
             FIRST_SOLID_REST_SPLIT -> if (n == 1) "أول صريح + مفكك" else "أول $n صريح + مفكك"
             ALL_SPLIT_LAST_SOLID -> if (n == 1) "مفكك + آخر صريح" else "مفكك + آخر $n صريح"
             FIRST_SPLIT_REST_SOLID -> if (n == 1) "أول مفكك + صريح" else "أول $n مفكك + صريح"
@@ -64,15 +68,22 @@ object TextSplitter {
                 ""
             } else {
                 val words = cleanLine.split(Regex("\\s+")).filter { it.isNotEmpty() }
-                words.mapIndexed { index, word ->
-                    val shouldSplit = when (patternMode) {
-                        SplitPatternMode.ALL_SPLIT -> true
-                        SplitPatternMode.FIRST_SOLID_REST_SPLIT -> index >= n
-                        SplitPatternMode.ALL_SPLIT_LAST_SOLID -> index < words.size - n
-                        SplitPatternMode.FIRST_SPLIT_REST_SOLID -> index < n
-                    }
-                    if (shouldSplit) splitWord(word) else word
-                }.joinToString(wordSeparator)
+                if (patternMode == SplitPatternMode.SOLID_AND_SPLIT) {
+                    val solidPart = words.joinToString(wordSeparator)
+                    val splitPart = words.joinToString(wordSeparator) { splitWord(it) }
+                    "$solidPart$wordSeparator$splitPart"
+                } else {
+                    words.mapIndexed { index, word ->
+                        val shouldSplit = when (patternMode) {
+                            SplitPatternMode.ALL_SPLIT -> true
+                            SplitPatternMode.SOLID_AND_SPLIT -> false
+                            SplitPatternMode.FIRST_SOLID_REST_SPLIT -> index >= n
+                            SplitPatternMode.ALL_SPLIT_LAST_SOLID -> index < words.size - n
+                            SplitPatternMode.FIRST_SPLIT_REST_SOLID -> index < n
+                        }
+                        if (shouldSplit) splitWord(word) else word
+                    }.joinToString(wordSeparator)
+                }
             }
         }
     }

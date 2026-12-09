@@ -316,20 +316,21 @@ class MainActivity : Activity() {
             card.addView(spacingRow, marginParams(bottomDp = 12))
 
             card.addView(subLabel("نمط تفكيك العبارات:"))
-            val splitRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val splitRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            SplitPatternMode.values().forEachIndexed { idx, sp ->
-                val chip = choiceChip(sp.labelAr) {
-                    prefs.splitPatternMode = sp
-                    refreshSettingsChips()
-                    updateConverterOutput(converterInput.text?.toString().orEmpty())
+            val patternRows = SplitPatternMode.values().toList().chunked(2)
+            patternRows.forEachIndexed { rowIdx, rowItems ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (sp in rowItems) {
+                    val chip = choiceChip(sp.labelAr) {
+                        prefs.splitPatternMode = sp
+                        refreshSettingsChips()
+                        updateConverterOutput(converterInput.text?.toString().orEmpty())
+                    }
+                    splitPatternChips[sp] = chip
+                    row.addView(chip, chipParams())
                 }
-                splitPatternChips[sp] = chip
-                val targetRow = if (idx < 2) splitRow1 else splitRow2
-                targetRow.addView(chip, chipParams())
+                val bottomGap = if (rowIdx == patternRows.lastIndex) 8 else 6
+                card.addView(row, marginParams(bottomDp = bottomGap))
             }
-            card.addView(splitRow1, marginParams(bottomDp = 6))
-            card.addView(splitRow2, marginParams(bottomDp = 8))
 
             splitWordCountLabel = subLabel("عدد الكلمات الصريحة / المفككة (${prefs.splitWordCount}):")
             card.addView(splitWordCountLabel)
@@ -762,7 +763,7 @@ class MainActivity : Activity() {
             chip.text = if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr
             styleChoiceChip(chip, active, "#0D9488")
         }
-        val showCountRow = prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT
+        val showCountRow = prefs.splitPatternMode.usesWordCount
         if (::splitWordCountLabel.isInitialized && ::splitWordCountRow.isInitialized) {
             val vis = if (showCountRow) View.VISIBLE else View.GONE
             splitWordCountLabel.visibility = vis
