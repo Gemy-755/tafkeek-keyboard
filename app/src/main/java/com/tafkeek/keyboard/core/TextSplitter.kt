@@ -12,7 +12,17 @@ enum class SplitPatternMode(val labelAr: String) {
     ALL_SPLIT("كله مفكك"),
     FIRST_SOLID_REST_SPLIT("أول صريح + مفكك"),
     ALL_SPLIT_LAST_SOLID("مفكك + آخر صريح"),
-    FIRST_SPLIT_REST_SOLID("أول مفكك + صريح")
+    FIRST_SPLIT_REST_SOLID("أول مفكك + صريح");
+
+    fun displayLabel(wordCount: Int): String {
+        val n = wordCount.coerceIn(1, 10)
+        return when (this) {
+            ALL_SPLIT -> labelAr
+            FIRST_SOLID_REST_SPLIT -> if (n == 1) "أول صريح + مفكك" else "أول $n صريح + مفكك"
+            ALL_SPLIT_LAST_SOLID -> if (n == 1) "مفكك + آخر صريح" else "مفكك + آخر $n صريح"
+            FIRST_SPLIT_REST_SOLID -> if (n == 1) "أول مفكك + صريح" else "أول $n مفكك + صريح"
+        }
+    }
 }
 
 data class TrailingWordMatch(
@@ -20,23 +30,31 @@ data class TrailingWordMatch(
     val trailingSpacesLength: Int
 )
 
+data class NthTrailingWordMatch(
+    val word: String,
+    val replaceLength: Int,
+    val suffixAfterWord: String
+)
+
 object TextSplitter {
 
     /**
-     * Splits a sentence or word according to the selected [SplitPatternMode]:
+     * Splits a sentence or word according to the selected [SplitPatternMode] and [wordCount]:
      * - ALL_SPLIT: every word is split into grapheme clusters.
-     * - FIRST_SOLID_REST_SPLIT: 1st word stays solid, remaining words are split.
-     * - ALL_SPLIT_LAST_SOLID: all words before the last are split, last word stays solid.
-     * - FIRST_SPLIT_REST_SOLID: 1st word is split, remaining words stay solid.
+     * - FIRST_SOLID_REST_SPLIT: first [wordCount] words stay solid, remaining words are split.
+     * - ALL_SPLIT_LAST_SOLID: all words before the last [wordCount] words are split, last [wordCount] stay solid.
+     * - FIRST_SPLIT_REST_SOLID: first [wordCount] words are split, remaining words stay solid.
      */
     fun splitText(
         input: String,
         wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE,
-        patternMode: SplitPatternMode = SplitPatternMode.ALL_SPLIT
+        patternMode: SplitPatternMode = SplitPatternMode.ALL_SPLIT,
+        wordCount: Int = 1
     ): String {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return ""
 
+        val n = wordCount.coerceAtLeast(1)
         val lines = trimmed.split('\n')
         val wordSeparator = if (wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
 
@@ -49,14 +67,73 @@ object TextSplitter {
                 words.mapIndexed { index, word ->
                     val shouldSplit = when (patternMode) {
                         SplitPatternMode.ALL_SPLIT -> true
-                        SplitPatternMode.FIRST_SOLID_REST_SPLIT -> index > 0
-                        SplitPatternMode.ALL_SPLIT_LAST_SOLID -> index < words.lastIndex
-                        SplitPatternMode.FIRST_SPLIT_REST_SOLID -> index == 0
+                        SplitPatternMode.FIRST_SOLID_REST_SPLIT -> index >= n
+                        SplitPatternMode.ALL_SPLIT_LAST_SOLID -> index < words.size - n
+                        SplitPatternMode.FIRST_SPLIT_REST_SOLID -> index < n
                     }
                     if (shouldSplit) splitWord(word) else word
                 }.joinToString(wordSeparator)
             }
         }
+    }
+
+    /**
+     * Counts completed (whitespace-terminated) words in [line] for live FIRST_SOLID_REST_SPLIT typing.
+     */
+    fun completedWordCount(line: String): Int {
+        val trimmedStart = line.trimStart()
+        if (trimmedStart.isEmpty()) return 0
+        val endsWithSpace = trimmedStart.last().isWhitespace()
+        val tokens = trimmedStart.trimEnd().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return if (endsWithSpace) tokens.size else (tokens.size - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * Finds the [n]-th word from the end of [line] right before trailing whitespace.
+     * Used during live ALL_SPLIT_LAST_SOLID typing when a new word starts after a space,
+     * so the oldest word beyond the last [n] solid words gets split cleanly.
+     */
+    fun findNthTrailingWordBeforeSpaces(line: String, n: Int): NthTrailingWordMatch? {
+        val count = n.coerceAtLeast(1)
+        if (line.isEmpty() || !line.last().isWhitespace()) return null
+
+        var idx = line.length
+        while (idx > 0 && line[idx - 1].isWhitespace()) {
+            if (line[idx - 1] == '\n') return null
+            idx--
+        }
+        if (idx <= 0) return null
+
+        var targetStart = -1
+        var targetEnd = -1
+        for (step in 1..count) {
+            if (idx <= 0) return null
+            val wordEnd = idx
+            while (idx > 0 && !line[idx - 1].isWhitespace()) {
+                idx--
+            }
+            val wordStart = idx
+            if (wordStart == wordEnd) return null
+            if (step == count) {
+                targetStart = wordStart
+                targetEnd = wordEnd
+            } else {
+                var hadSpace = false
+                while (idx > 0 && line[idx - 1].isWhitespace()) {
+                    if (line[idx - 1] == '\n') return null
+                    hadSpace = true
+                    idx--
+                }
+                if (!hadSpace) return null
+            }
+        }
+
+        if (targetStart < 0 || targetEnd <= targetStart) return null
+        return NthTrailingWordMatch(
+            word = line.substring(targetStart, targetEnd),
+            replaceLength = line.length - targetStart,
+            suffixAfterWord = line.substring(targetEnd)
+        )
     }
 
     /**

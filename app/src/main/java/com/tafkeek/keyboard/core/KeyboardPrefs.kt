@@ -126,6 +126,12 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putString(KEY_SPLIT_PATTERN, value.name).apply()
         }
 
+    var splitWordCount: Int
+        get() = prefs.getInt(KEY_SPLIT_WORD_COUNT, 1).coerceIn(1, 10)
+        set(value) {
+            prefs.edit().putInt(KEY_SPLIT_WORD_COUNT, value.coerceIn(1, 10)).apply()
+        }
+
     var autoReplaceCapital: Boolean
         get() = prefs.getBoolean(KEY_AUTO_REPLACE_CAPITAL, true)
         set(value) {
@@ -267,6 +273,7 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_UNSCRAMBLE_FILTER = "unscramble_word_count_filter"
         private const val KEY_WORD_SPACING = "word_spacing_mode"
         private const val KEY_SPLIT_PATTERN = "split_pattern_mode"
+        private const val KEY_SPLIT_WORD_COUNT = "split_word_count"
         private const val KEY_AUTO_REPLACE_CAPITAL = "auto_replace_capital"
         private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
         private const val KEY_NUMBER_TRANSFORM_MODE = "number_transform_mode"

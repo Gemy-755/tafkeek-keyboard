@@ -74,4 +74,60 @@ class TextSplitterTest {
             TextSplitter.findTrailingWordBeforeSpaces("السلام ")
         )
     }
+
+    @Test
+    fun phraseSplitPatternsRespectCustomWordCount() {
+        val sample = "السلام عليكم ورحمه الله"
+
+        // First 2 solid, rest split
+        assertEquals(
+            "السلام عليكم و ر ح م ه ا ل ل ه",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.FIRST_SOLID_REST_SPLIT, 2)
+        )
+        // First 3 solid, rest split
+        assertEquals(
+            "السلام عليكم ورحمه ا ل ل ه",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.FIRST_SOLID_REST_SPLIT, 3)
+        )
+        // All split except last 2 solid
+        assertEquals(
+            "ا ل س ل ا م ع ل ي ك م ورحمه الله",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.ALL_SPLIT_LAST_SOLID, 2)
+        )
+        // All split except last 3 solid
+        assertEquals(
+            "ا ل س ل ا م عليكم ورحمه الله",
+            TextSplitter.splitText(sample, WordSpacingMode.SINGLE_SPACE, SplitPatternMode.ALL_SPLIT_LAST_SOLID, 3)
+        )
+        // Edge case: sentence shorter than or equal to solid count stays fully solid
+        assertEquals(
+            "السلام عليكم",
+            TextSplitter.splitText("السلام عليكم", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.ALL_SPLIT_LAST_SOLID, 2)
+        )
+        // First 2 split, rest solid (double space)
+        assertEquals(
+            "ا ل س ل ا م  ع ل ي ك م  ورحمه  الله",
+            TextSplitter.splitText(sample, WordSpacingMode.DOUBLE_SPACE, SplitPatternMode.FIRST_SPLIT_REST_SOLID, 2)
+        )
+
+        // Live-typing helpers
+        assertEquals(0, TextSplitter.completedWordCount("السلام"))
+        assertEquals(1, TextSplitter.completedWordCount("السلام "))
+        assertEquals(1, TextSplitter.completedWordCount("السلام عليكم"))
+        assertEquals(2, TextSplitter.completedWordCount("السلام عليكم "))
+
+        assertEquals(null, TextSplitter.findNthTrailingWordBeforeSpaces("السلام ", 2))
+        assertEquals(
+            NthTrailingWordMatch("السلام", "السلام عليكم ".length, " عليكم "),
+            TextSplitter.findNthTrailingWordBeforeSpaces("السلام عليكم ", 2)
+        )
+        assertEquals(
+            NthTrailingWordMatch("عليكم", "عليكم ورحمه ".length, " ورحمه "),
+            TextSplitter.findNthTrailingWordBeforeSpaces("ا ل س ل ا م عليكم ورحمه ", 2)
+        )
+        assertEquals(
+            NthTrailingWordMatch("السلام", "السلام  عليكم  ".length, "  عليكم  "),
+            TextSplitter.findNthTrailingWordBeforeSpaces("السلام  عليكم  ", 2)
+        )
+    }
 }

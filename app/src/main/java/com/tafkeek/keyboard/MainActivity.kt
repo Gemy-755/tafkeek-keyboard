@@ -68,6 +68,9 @@ class MainActivity : Activity() {
     private lateinit var spacingSingleChip: TextView
     private lateinit var spacingDoubleChip: TextView
     private val splitPatternChips = linkedMapOf<SplitPatternMode, TextView>()
+    private val splitWordCountChips = linkedMapOf<Int, TextView>()
+    private lateinit var splitWordCountLabel: TextView
+    private lateinit var splitWordCountRow: LinearLayout
 
     private lateinit var autoCorrectSwitch: Switch
     private lateinit var autoCapitalSwitch: Switch
@@ -326,7 +329,35 @@ class MainActivity : Activity() {
                 targetRow.addView(chip, chipParams())
             }
             card.addView(splitRow1, marginParams(bottomDp = 6))
-            card.addView(splitRow2, marginParams(bottomDp = 12))
+            card.addView(splitRow2, marginParams(bottomDp = 8))
+
+            splitWordCountLabel = subLabel("عدد الكلمات الصريحة / المفككة (${prefs.splitWordCount}):")
+            card.addView(splitWordCountLabel)
+            splitWordCountRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (cnt in listOf(1, 2, 3, 4)) {
+                val chip = choiceChip("$cnt") {
+                    prefs.splitWordCount = cnt
+                    refreshSettingsChips()
+                    updateConverterOutput(converterInput.text?.toString().orEmpty())
+                }
+                splitWordCountChips[cnt] = chip
+                splitWordCountRow.addView(chip, chipParams())
+            }
+            splitWordCountRow.addView(choiceChip("−") {
+                if (prefs.splitWordCount > 1) {
+                    prefs.splitWordCount -= 1
+                    refreshSettingsChips()
+                    updateConverterOutput(converterInput.text?.toString().orEmpty())
+                }
+            }, chipParams())
+            splitWordCountRow.addView(choiceChip("+") {
+                if (prefs.splitWordCount < 10) {
+                    prefs.splitWordCount += 1
+                    refreshSettingsChips()
+                    updateConverterOutput(converterInput.text?.toString().orEmpty())
+                }
+            }, chipParams())
+            card.addView(splitWordCountRow, marginParams(bottomDp = 12))
 
             card.addView(subLabel("حجم الكيبورد:"))
             val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -567,8 +598,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateConverterOutput(raw: String) {
-        val sample = raw.ifBlank { "السلام عليكم ورحمه" }
-        converterOutput.text = TextSplitter.splitText(sample, prefs.wordSpacingMode, prefs.splitPatternMode)
+        val sample = raw.ifBlank { "السلام عليكم ورحمه الله" }
+        converterOutput.text = TextSplitter.splitText(sample, prefs.wordSpacingMode, prefs.splitPatternMode, prefs.splitWordCount)
     }
 
     private fun updateGameQueryOutput(raw: String) {
@@ -727,7 +758,23 @@ class MainActivity : Activity() {
             styleChoiceChip(chip, prefs.unscrambleWordCountFilter == f, "#059669")
         }
         for ((sp, chip) in splitPatternChips) {
-            styleChoiceChip(chip, prefs.splitPatternMode == sp, "#0D9488")
+            val active = prefs.splitPatternMode == sp
+            chip.text = if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr
+            styleChoiceChip(chip, active, "#0D9488")
+        }
+        val showCountRow = prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT
+        if (::splitWordCountLabel.isInitialized && ::splitWordCountRow.isInitialized) {
+            val vis = if (showCountRow) View.VISIBLE else View.GONE
+            splitWordCountLabel.visibility = vis
+            splitWordCountRow.visibility = vis
+            splitWordCountLabel.text = if (prefs.splitPatternMode == SplitPatternMode.FIRST_SPLIT_REST_SOLID) {
+                "عدد الكلمات المفككة (${prefs.splitWordCount}):"
+            } else {
+                "عدد الكلمات الصريحة (${prefs.splitWordCount}):"
+            }
+        }
+        for ((cnt, chip) in splitWordCountChips) {
+            styleChoiceChip(chip, prefs.splitWordCount == cnt, "#0F766E")
         }
 
         if (::autoCorrectSwitch.isInitialized) {
