@@ -8,8 +8,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +22,7 @@ import android.os.VibratorManager
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -74,13 +78,21 @@ class TafkeekInputMethodService : InputMethodService() {
         val rootBg: String,
         val topStripBg: String,
         val keyBg: String,
+        val keyPressedBg: String,
+        val keyShadowColor: String,
         val keyStroke: String?,
         val fnKeyBg: String,
         val fnTextColor: String,
+        val keyTextColor: String,
         val hintColor: String,
         val enterBg: String,
         val enterText: String,
         val enterStroke: String?,
+        val dividerColor: String,
+        val suggestionTextColor: String,
+        val suggestionStrongColor: String,
+        val popupBg: String,
+        val popupTextColor: String,
         val keyCornerDp: Int,
         val pillCornerDp: Int
     )
@@ -169,35 +181,82 @@ class TafkeekInputMethodService : InputMethodService() {
     private lateinit var clipboardPanelContainer: LinearLayout
 
     private var deleteRepeatRunnable: Runnable? = null
+    private var pendingTopBarRunnable: Runnable? = null
+    private var lastTopChromeSignature: String = ""
+    private var cachedDensity: Float = 1f
+    private var cachedVibrator: Vibrator? = null
+    private var cachedAudioManager: AudioManager? = null
+    private var cachedClipboardText: String = ""
+    private var keyPreviewPopup: PopupWindow? = null
+    private var keyPreviewLabel: TextView? = null
 
     private fun palette(): ThemePalette {
-        return if (prefs.theme == KeyboardTheme.NEON_CYAN) {
-            ThemePalette(
+        val borderColorDark = if (prefs.showKeyBorders) "#3C3F45" else null
+        val borderColorLight = if (prefs.showKeyBorders) "#D0D7E2" else null
+        return when (prefs.theme) {
+            KeyboardTheme.NEON_CYAN -> ThemePalette(
                 rootBg = "#050608",
                 topStripBg = "#0D1014",
                 keyBg = "#16181C",
+                keyPressedBg = "#23303C",
+                keyShadowColor = "#020304",
                 keyStroke = "#2C3038",
                 fnKeyBg = "#121418",
                 fnTextColor = "#22D3EE",
+                keyTextColor = "#FFFFFF",
                 hintColor = "#22D3EE",
                 enterBg = "#16181C",
                 enterText = "#22D3EE",
                 enterStroke = "#2C3038",
+                dividerColor = "#2C3038",
+                suggestionTextColor = "#CBD5E1",
+                suggestionStrongColor = "#22D3EE",
+                popupBg = "#1E293B",
+                popupTextColor = "#22D3EE",
                 keyCornerDp = 5,
                 pillCornerDp = 24
             )
-        } else {
-            ThemePalette(
+            KeyboardTheme.GBOARD_LIGHT -> ThemePalette(
+                rootBg = "#ECEFF4",
+                topStripBg = "#E2E6EE",
+                keyBg = "#FFFFFF",
+                keyPressedBg = "#DCE3EE",
+                keyShadowColor = "#C5CCD8",
+                keyStroke = borderColorLight,
+                fnKeyBg = "#D5DCE8",
+                fnTextColor = "#1F1F1F",
+                keyTextColor = "#1F1F1F",
+                hintColor = "#5F6368",
+                enterBg = "#1A73E8",
+                enterText = "#FFFFFF",
+                enterStroke = null,
+                dividerColor = "#C4CBD6",
+                suggestionTextColor = "#444746",
+                suggestionStrongColor = "#1F1F1F",
+                popupBg = "#FFFFFF",
+                popupTextColor = "#1F1F1F",
+                keyCornerDp = 7,
+                pillCornerDp = 24
+            )
+            KeyboardTheme.GBOARD_DARK -> ThemePalette(
                 rootBg = "#1B1C1E",
                 topStripBg = "#242629",
-                keyBg = "#2E3033",
-                keyStroke = null,
-                fnKeyBg = "#2A2C30",
-                fnTextColor = "#FFFFFF",
+                keyBg = "#303236",
+                keyPressedBg = "#45484F",
+                keyShadowColor = "#121315",
+                keyStroke = borderColorDark,
+                fnKeyBg = "#25272B",
+                fnTextColor = "#E8EAED",
+                keyTextColor = "#E8EAED",
                 hintColor = "#9AA0A6",
                 enterBg = "#A8C7FA",
                 enterText = "#062E6F",
                 enterStroke = null,
+                dividerColor = "#3F4247",
+                suggestionTextColor = "#C4C7C5",
+                suggestionStrongColor = "#FFFFFF",
+                popupBg = "#45484F",
+                popupTextColor = "#FFFFFF",
                 keyCornerDp = 7,
                 pillCornerDp = 24
             )
@@ -207,6 +266,18 @@ class TafkeekInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         prefs = KeyboardPrefs(this)
+        cachedDensity = resources.displayMetrics.density
+        cachedVibrator = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+        cachedAudioManager = runCatching {
+            getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        }.getOrNull()
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         clipboardManager = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also {
             it.addPrimaryClipChangedListener(clipboardListener)
@@ -244,6 +315,7 @@ class TafkeekInputMethodService : InputMethodService() {
         rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            isMotionEventSplittingEnabled = true
             setPadding(dp(4), dp(6), dp(4), dp(8))
         }
 
@@ -361,6 +433,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
         keysContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isMotionEventSplittingEnabled = true
         }
 
         settingsPanelContainer = LinearLayout(this).apply {
@@ -522,7 +595,7 @@ class TafkeekInputMethodService : InputMethodService() {
             }
         }
         if (::contextBarContent.isInitialized) {
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(25L)
         }
     }
 
@@ -530,6 +603,9 @@ class TafkeekInputMethodService : InputMethodService() {
         super.onFinishInputView(finishingInput)
         voiceController.cancel()
         stopDeleteRepeat()
+        pendingTopBarRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTopBarRunnable = null
+        hideKeyPreview()
         commitPendingBuffersRaw()
     }
 
@@ -537,6 +613,8 @@ class TafkeekInputMethodService : InputMethodService() {
         super.onDestroy()
         runCatching { clipboardManager?.removePrimaryClipChangedListener(clipboardListener) }
         onlineSearchRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTopBarRunnable?.let { mainHandler.removeCallbacks(it) }
+        hideKeyPreview()
         runCatching { searchExecutor.shutdownNow() }
         stopDeleteRepeat()
         voiceController.destroy()
@@ -544,6 +622,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun applyThemeChrome() {
         val p = palette()
+        lastTopChromeSignature = ""
         rootContainer.setBackgroundColor(Color.parseColor(p.rootBg))
         contextScrollView.background = keyDrawable(p.topStripBg, cornerDp = 18, strokeHex = p.keyStroke)
     }
@@ -594,7 +673,10 @@ class TafkeekInputMethodService : InputMethodService() {
         val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
         val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
         if (clipText.isNotEmpty()) {
+            cachedClipboardText = clipText
             prefs.addClipboardItem(clipText)
+        } else if (cachedClipboardText.isEmpty()) {
+            cachedClipboardText = prefs.getClipboardHistory().firstOrNull().orEmpty()
         }
     }
 
@@ -938,12 +1020,12 @@ class TafkeekInputMethodService : InputMethodService() {
         )
         settingsPanelContainer.addView(modeRow3, panelRowParams())
 
-        // 2. Keyboard Visual Theme, Size, Touch Sensitivity & Auto-Correct
-        settingsPanelContainer.addView(panelLabel("شكل الكيبورد وحجمه:"))
+        // 2. Keyboard Visual Theme, Size, Touch Sensitivity & Gboard Settings
+        settingsPanelContainer.addView(panelLabel("شكل الكيبورد وحجمه (Gboard):"))
         val themeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         themeRow.addView(
             panelChoiceButton(
-                "🎨 Gboard داكن",
+                "🌑 Gboard داكن",
                 prefs.theme == KeyboardTheme.GBOARD_DARK,
                 "#334155"
             ) {
@@ -958,7 +1040,22 @@ class TafkeekInputMethodService : InputMethodService() {
         )
         themeRow.addView(
             panelChoiceButton(
-                "🩵 نيون أسود سيان",
+                "☀️ Gboard فاتح",
+                prefs.theme == KeyboardTheme.GBOARD_LIGHT,
+                "#1A73E8"
+            ) {
+                vibrateKey()
+                prefs.theme = KeyboardTheme.GBOARD_LIGHT
+                applyThemeChrome()
+                rebuildKeys()
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
+        themeRow.addView(
+            panelChoiceButton(
+                "🩵 نيون",
                 prefs.theme == KeyboardTheme.NEON_CYAN,
                 "#0891B2"
             ) {
@@ -977,7 +1074,7 @@ class TafkeekInputMethodService : InputMethodService() {
         for (sz in KeyboardSize.values()) {
             sizeRow.addView(
                 panelChoiceButton(
-                    "📏 ${sz.labelAr}",
+                    sz.labelAr,
                     prefs.keyboardSize == sz,
                     "#0F766E"
                 ) {
@@ -990,6 +1087,104 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
         settingsPanelContainer.addView(sizeRow, panelRowParams())
+
+        settingsPanelContainer.addView(panelLabel("إعدادات Gboard والتفاعل:"))
+        val gboardRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        gboardRow1.addView(
+            panelChoiceButton(
+                "🔢 صف الأرقام",
+                prefs.showNumberRow,
+                "#1A73E8"
+            ) {
+                vibrateKey()
+                prefs.showNumberRow = !prefs.showNumberRow
+                rebuildKeys()
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        gboardRow1.addView(
+            panelChoiceButton(
+                "💬 معاينة الحرف",
+                prefs.popupOnKeypress,
+                "#1A73E8"
+            ) {
+                vibrateKey()
+                prefs.popupOnKeypress = !prefs.popupOnKeypress
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        gboardRow1.addView(
+            panelChoiceButton(
+                "▢ حدود المفاتيح",
+                prefs.showKeyBorders,
+                "#1A73E8"
+            ) {
+                vibrateKey()
+                prefs.showKeyBorders = !prefs.showKeyBorders
+                applyThemeChrome()
+                rebuildKeys()
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(gboardRow1, panelRowParams())
+
+        val gboardRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        gboardRow2.addView(
+            panelChoiceButton(
+                "🔊 صوت المفاتيح",
+                prefs.soundOnKeypress,
+                "#0D9488"
+            ) {
+                prefs.soundOnKeypress = !prefs.soundOnKeypress
+                vibrateKey()
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        gboardRow2.addView(
+            panelChoiceButton(
+                "↔️ سحب المسطرة",
+                prefs.spacebarCursorSwipe,
+                "#0D9488"
+            ) {
+                vibrateKey()
+                prefs.spacebarCursorSwipe = !prefs.spacebarCursorSwipe
+                rebuildSettingsPanel()
+            },
+            equalWeightParams()
+        )
+        settingsPanelContainer.addView(gboardRow2, panelRowParams())
+
+        val vibRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val vibLevels = listOf(
+            0 to "اهتزاز: إيقاف",
+            8 to "خفيف",
+            15 to "متوسط",
+            25 to "قوي"
+        )
+        for ((ms, lbl) in vibLevels) {
+            val active = if (ms == 0) {
+                !prefs.vibrationEnabled
+            } else {
+                prefs.vibrationEnabled && prefs.vibrationStrengthMs == ms
+            }
+            vibRow.addView(
+                panelChoiceButton(
+                    lbl,
+                    active,
+                    if (ms == 0) "#475569" else "#0284C7"
+                ) {
+                    prefs.vibrationStrengthMs = ms
+                    vibrateKey()
+                    rebuildSettingsPanel()
+                },
+                equalWeightParams()
+            )
+        }
+        settingsPanelContainer.addView(vibRow, panelRowParams())
 
         settingsPanelContainer.addView(panelLabel("حساسية اللمس ومدة الضغط والتصحيح:"))
         val touchSpeedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1832,8 +2027,13 @@ class TafkeekInputMethodService : InputMethodService() {
         when (prefs.mode) {
             KeyboardMode.SPLIT -> {
                 handleLiveSplitCharacter(ic, text)
-                statusMessage = ""
-                updateTopBarAndSuggestions()
+                if (isSentenceBufferOpen) {
+                    statusMessage = ""
+                    scheduleTopBarUpdate(20L)
+                } else if (statusMessage.isNotEmpty()) {
+                    statusMessage = ""
+                    scheduleTopBarUpdate(45L)
+                }
             }
             KeyboardMode.CAPITALS -> {
                 verifyComposingBufferAtCursor(ic, capitalComposingBuffer)
@@ -1851,15 +2051,16 @@ class TafkeekInputMethodService : InputMethodService() {
                         lastCapitalUndo = Pair(query, capital)
                         capitalComposingBuffer.clear()
                         statusMessage = "${top.country.flag} ${top.displayCountry} ← $capital"
+                        scheduleTopBarUpdate(15L)
                     } else {
                         withInternalEdit { ic.setComposingText(query, 1) }
                         statusMessage = ""
+                        scheduleTopBarUpdate(35L)
                     }
-                    updateTopBarAndSuggestions()
                 } else {
                     commitPendingBuffersRaw()
                     withInternalEdit { ic.commitText(text, 1) }
-                    updateTopBarAndSuggestions()
+                    scheduleTopBarUpdate(35L)
                 }
             }
             KeyboardMode.WORD_GAME -> {
@@ -1885,26 +2086,30 @@ class TafkeekInputMethodService : InputMethodService() {
                     withInternalEdit { ic.setComposingText(gameLetterBuffer.toString(), 1) }
                     statusMessage = ""
                 }
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(30L)
             }
             KeyboardMode.UNSCRAMBLE -> {
                 verifyComposingBufferAtCursor(ic, unscrambleBuffer)
                 unscrambleBuffer.append(text)
                 withInternalEdit { ic.setComposingText(unscrambleBuffer.toString(), 1) }
                 statusMessage = ""
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(45L)
             }
             KeyboardMode.FLAGS -> {
                 flagSearchBuffer.clear()
                 withInternalEdit { ic.commitText(text, 1) }
-                statusMessage = ""
-                updateTopBarAndSuggestions()
+                if (statusMessage.isNotEmpty()) {
+                    statusMessage = ""
+                    scheduleTopBarUpdate(35L)
+                }
             }
             KeyboardMode.EMOJIS -> {
                 emojiSearchBuffer.clear()
                 withInternalEdit { ic.commitText(text, 1) }
-                statusMessage = ""
-                updateTopBarAndSuggestions()
+                if (statusMessage.isNotEmpty()) {
+                    statusMessage = ""
+                    scheduleTopBarUpdate(35L)
+                }
             }
             KeyboardMode.QUESTIONS -> {
                 verifyComposingBufferAtCursor(ic, questionBuffer)
@@ -1912,13 +2117,13 @@ class TafkeekInputMethodService : InputMethodService() {
                 questionBuffer.append(text)
                 withInternalEdit { ic.setComposingText(questionBuffer.toString(), 1) }
                 statusMessage = ""
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(45L)
             }
             KeyboardMode.CALCULATOR -> {
                 lastCalcUndo = null
                 withInternalEdit { ic.commitText(text, 1) }
                 statusMessage = ""
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(35L)
             }
             KeyboardMode.NORMAL -> {
                 verifyComposingBufferAtCursor(ic, normalComposingBuffer)
@@ -1935,10 +2140,10 @@ class TafkeekInputMethodService : InputMethodService() {
                         withInternalEdit { ic.setComposingText(normalComposingBuffer.toString(), 1) }
                     }
                     statusMessage = ""
-                    updateTopBarAndSuggestions()
+                    scheduleTopBarUpdate(40L)
                 } else {
                     commitNormalBufferWithAutoCorrect(trailingText = text)
-                    updateTopBarAndSuggestions()
+                    scheduleTopBarUpdate(30L)
                 }
             }
         }
@@ -2171,14 +2376,14 @@ class TafkeekInputMethodService : InputMethodService() {
         }
     }
 
-    private fun handleBackspace() {
-        vibrateKey()
+    private fun handleBackspace(vibrate: Boolean = true) {
+        if (vibrate) vibrateKey()
         val ic = currentInputConnection ?: return
 
         if (prefs.mode == KeyboardMode.SPLIT && isSentenceBufferOpen) {
             if (sentenceBuffer.isNotEmpty()) {
                 sentenceBuffer.deleteCharAt(sentenceBuffer.length - 1)
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(25L)
             }
             return
         }
@@ -2186,7 +2391,7 @@ class TafkeekInputMethodService : InputMethodService() {
         if (prefs.mode == KeyboardMode.WORD_GAME && isGameCommandOpen) {
             if (gameCommandBuffer.isNotEmpty()) {
                 gameCommandBuffer.deleteCharAt(gameCommandBuffer.length - 1)
-                updateTopBarAndSuggestions()
+                scheduleTopBarUpdate(25L)
             }
             return
         }
@@ -2206,7 +2411,7 @@ class TafkeekInputMethodService : InputMethodService() {
             withInternalEdit {
                 if (questionBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(questionBuffer.toString(), 1)
             }
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(35L)
             return
         }
 
@@ -2215,7 +2420,7 @@ class TafkeekInputMethodService : InputMethodService() {
             withInternalEdit {
                 if (capitalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(capitalComposingBuffer.toString(), 1)
             }
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(35L)
             return
         }
 
@@ -2224,7 +2429,7 @@ class TafkeekInputMethodService : InputMethodService() {
             withInternalEdit {
                 if (gameLetterBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(gameLetterBuffer.toString(), 1)
             }
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(35L)
             return
         }
 
@@ -2233,7 +2438,7 @@ class TafkeekInputMethodService : InputMethodService() {
             withInternalEdit {
                 if (unscrambleBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(unscrambleBuffer.toString(), 1)
             }
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(35L)
             return
         }
 
@@ -2242,7 +2447,7 @@ class TafkeekInputMethodService : InputMethodService() {
             withInternalEdit {
                 if (normalComposingBuffer.isEmpty()) ic.commitText("", 1) else ic.setComposingText(normalComposingBuffer.toString(), 1)
             }
-            updateTopBarAndSuggestions()
+            scheduleTopBarUpdate(35L)
             return
         }
 
@@ -2258,7 +2463,27 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             withInternalEdit { ic.deleteSurroundingText(delCount, 0) }
         }
-        updateTopBarAndSuggestions()
+        if (prefs.mode != KeyboardMode.SPLIT || isSentenceBufferOpen) {
+            scheduleTopBarUpdate(35L)
+        }
+    }
+
+    private fun deleteWordBeforeCursor(ic: InputConnection) {
+        commitPendingBuffersRaw()
+        numberRawBuffer.clear()
+        lastFormattedNumber = ""
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        if (before.isEmpty()) return
+        var idx = before.length
+        while (idx > 0 && before[idx - 1].isWhitespace()) {
+            idx--
+        }
+        while (idx > 0 && !before[idx - 1].isWhitespace()) {
+            idx--
+        }
+        val deleteLen = (before.length - idx).coerceAtLeast(1)
+        withInternalEdit { ic.deleteSurroundingText(deleteLen, 0) }
+        scheduleTopBarUpdate(35L)
     }
 
     private fun handleEnterKey() {
@@ -2477,8 +2702,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun pasteAndSplitClipboard() {
         val ic = currentInputConnection ?: return
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        val clipText = getLatestClipboardText(forceRefresh = true)
         if (clipText.isEmpty()) {
             statusMessage = "الحافظة فارغة"
             updateTopBarAndSuggestions()
@@ -2494,7 +2718,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun refreshFlagsFromClipboard() {
-        val clipText = getLatestClipboardText()
+        val clipText = getLatestClipboardText(forceRefresh = true)
         if (clipText.isEmpty()) return
         val flags = CountryRepository.extractFlagEmojis(clipText)
         clipboardFlagsSolution = if (flags.isNotEmpty()) {
@@ -2508,7 +2732,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun solveFlagsFromClipboardNow() {
-        val clipText = getLatestClipboardText()
+        val clipText = getLatestClipboardText(forceRefresh = true)
         val res = if (clipText.isNotEmpty()) {
             CountryRepository.formatFlagsSplitAndSolid(clipText, prefs.wordSpacingMode)
         } else {
@@ -2543,7 +2767,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun refreshEmojisFromClipboard() {
-        val clipText = getLatestClipboardText()
+        val clipText = getLatestClipboardText(forceRefresh = true)
         if (clipText.isEmpty()) return
         val emojis = EmojiRepository.extractEmojis(clipText)
         clipboardEmojisSolution = if (emojis.isNotEmpty()) {
@@ -2557,7 +2781,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun solveEmojisFromClipboardNow() {
-        val clipText = getLatestClipboardText()
+        val clipText = getLatestClipboardText(forceRefresh = true)
         val res = if (clipText.isNotEmpty()) {
             EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode)
         } else {
@@ -2592,11 +2816,21 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
-    private fun getLatestClipboardText(): String {
+    private fun getLatestClipboardText(forceRefresh: Boolean = false): String {
+        if (!forceRefresh && cachedClipboardText.isNotEmpty()) {
+            return cachedClipboardText
+        }
         val cm = clipboardManager ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
         val live = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-        if (live.isNotEmpty()) return live
-        return prefs.getClipboardHistory().firstOrNull().orEmpty()
+        if (live.isNotEmpty()) {
+            cachedClipboardText = live
+            return live
+        }
+        val fallback = prefs.getClipboardHistory().firstOrNull().orEmpty()
+        if (fallback.isNotEmpty()) {
+            cachedClipboardText = fallback
+        }
+        return fallback
     }
 
     private fun addCopiedClipboardChipIfAny(accentHex: String = "#334155") {
@@ -2751,54 +2985,75 @@ class TafkeekInputMethodService : InputMethodService() {
         }
     }
 
+    private fun scheduleTopBarUpdate(delayMs: Long = 35L) {
+        pendingTopBarRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingTopBarRunnable = null
+            if (::contextBarContent.isInitialized) {
+                updateTopBarAndSuggestions()
+            }
+        }
+        pendingTopBarRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
     private fun updateTopBarAndSuggestions() {
+        pendingTopBarRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTopBarRunnable = null
         val p = palette()
         val mode = prefs.mode
-        val modeShort = when (mode) {
-            KeyboardMode.SPLIT -> "⚙️ تفكيك"
-            KeyboardMode.CAPITALS -> "⚙️ عواصم"
-            KeyboardMode.WORD_GAME -> "⚙️ أوتوبيس"
-            KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
-            KeyboardMode.FLAGS -> "⚙️ أعلام"
-            KeyboardMode.EMOJIS -> "⚙️ إيموجي"
-            KeyboardMode.QUESTIONS -> "⚙️ أسئلة"
-            KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
-            KeyboardMode.NORMAL -> "⚙️ عادي"
-        }
-        val modeColor = when {
-            isSettingsPanelOpen -> "#334155"
-            prefs.theme == KeyboardTheme.NEON_CYAN -> "#16181C"
-            mode == KeyboardMode.SPLIT -> "#0D9488"
-            mode == KeyboardMode.CAPITALS -> "#B45309"
-            mode == KeyboardMode.WORD_GAME -> "#7C3AED"
-            mode == KeyboardMode.UNSCRAMBLE -> "#059669"
-            mode == KeyboardMode.FLAGS -> "#0F766E"
-            mode == KeyboardMode.EMOJIS -> "#BE185D"
-            mode == KeyboardMode.QUESTIONS -> "#4F46E5"
-            mode == KeyboardMode.CALCULATOR -> "#0284C7"
-            else -> "#2563EB"
-        }
-        val modeStroke = if (prefs.theme == KeyboardTheme.NEON_CYAN || isSettingsPanelOpen) "#22D3EE" else null
-        settingsToggleBtn.text = modeShort
-        settingsToggleBtn.setTextColor(if (prefs.theme == KeyboardTheme.NEON_CYAN) Color.parseColor("#22D3EE") else Color.WHITE)
-        settingsToggleBtn.background = keyDrawable(modeColor, cornerDp = 18, strokeHex = modeStroke)
+        val chromeSig = "${prefs.theme}|${prefs.showKeyBorders}|$mode|$isSettingsPanelOpen|$currentPage|$isClipboardPanelOpen|${voiceController.isListening}"
+        if (chromeSig != lastTopChromeSignature) {
+            lastTopChromeSignature = chromeSig
+            val modeShort = when (mode) {
+                KeyboardMode.SPLIT -> "⚙️ تفكيك"
+                KeyboardMode.CAPITALS -> "⚙️ عواصم"
+                KeyboardMode.WORD_GAME -> "⚙️ أوتوبيس"
+                KeyboardMode.UNSCRAMBLE -> "⚙️ مبعثرة"
+                KeyboardMode.FLAGS -> "⚙️ أعلام"
+                KeyboardMode.EMOJIS -> "⚙️ إيموجي"
+                KeyboardMode.QUESTIONS -> "⚙️ أسئلة"
+                KeyboardMode.CALCULATOR -> "⚙️ حاسبة"
+                KeyboardMode.NORMAL -> "⚙️ عادي"
+            }
+            val modeColor = when {
+                isSettingsPanelOpen -> "#334155"
+                prefs.theme == KeyboardTheme.NEON_CYAN -> "#16181C"
+                mode == KeyboardMode.SPLIT -> "#0D9488"
+                mode == KeyboardMode.CAPITALS -> "#B45309"
+                mode == KeyboardMode.WORD_GAME -> "#7C3AED"
+                mode == KeyboardMode.UNSCRAMBLE -> "#059669"
+                mode == KeyboardMode.FLAGS -> "#0F766E"
+                mode == KeyboardMode.EMOJIS -> "#BE185D"
+                mode == KeyboardMode.QUESTIONS -> "#4F46E5"
+                mode == KeyboardMode.CALCULATOR -> "#0284C7"
+                else -> "#2563EB"
+            }
+            val modeStroke = if (prefs.theme == KeyboardTheme.NEON_CYAN || isSettingsPanelOpen) "#22D3EE" else null
+            settingsToggleBtn.text = modeShort
+            settingsToggleBtn.setTextColor(if (prefs.theme == KeyboardTheme.NEON_CYAN) Color.parseColor("#22D3EE") else Color.WHITE)
+            settingsToggleBtn.background = keyDrawable(modeColor, cornerDp = 18, strokeHex = modeStroke)
 
-        quickLangTopBtn.text = if (currentPage == LayoutPage.ENGLISH) "ع" else "En"
-        quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
-        quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
+            quickLangTopBtn.text = if (currentPage == LayoutPage.ENGLISH) "ع" else "En"
+            quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
+            quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
 
-        clipboardTopBtn.background = keyDrawable(
-            if (isClipboardPanelOpen) "#0284C7" else p.fnKeyBg,
-            cornerDp = 18,
-            strokeHex = if (isClipboardPanelOpen) "#38BDF8" else p.keyStroke
-        )
+            clipboardTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
+            clipboardTopBtn.background = keyDrawable(
+                if (isClipboardPanelOpen) "#0284C7" else p.fnKeyBg,
+                cornerDp = 18,
+                strokeHex = if (isClipboardPanelOpen) "#38BDF8" else p.keyStroke
+            )
 
-        if (voiceController.isListening) {
-            voiceBtn.text = "⏹"
-            voiceBtn.background = keyDrawable("#DC2626", cornerDp = 18)
-        } else {
-            voiceBtn.text = "🎤"
-            voiceBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
+            if (voiceController.isListening) {
+                voiceBtn.text = "⏹"
+                voiceBtn.setTextColor(Color.WHITE)
+                voiceBtn.background = keyDrawable("#DC2626", cornerDp = 18)
+            } else {
+                voiceBtn.text = "🎤"
+                voiceBtn.setTextColor(Color.parseColor(p.fnTextColor))
+                voiceBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
+            }
         }
 
         contextBarContent.removeAllViews()
@@ -3614,6 +3869,7 @@ class TafkeekInputMethodService : InputMethodService() {
         centerSlot: Pair<String, () -> Unit>?,
         leftSlot: Pair<String, () -> Unit>?
     ) {
+        val p = palette()
         fun makeSlotView(slot: Pair<String, () -> Unit>?, isCenterStrong: Boolean): TextView {
             return TextView(this).apply {
                 text = slot?.first.orEmpty()
@@ -3622,7 +3878,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(
                     Color.parseColor(
-                        if (isCenterStrong) "#FFFFFF" else "#D4D7DC"
+                        if (isCenterStrong) p.suggestionStrongColor else p.suggestionTextColor
                     )
                 )
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCenterStrong) 16.5f else 15f)
@@ -3638,7 +3894,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
         fun makeVerticalDivider(): View {
             return View(this).apply {
-                setBackgroundColor(Color.parseColor("#3F4247"))
+                setBackgroundColor(Color.parseColor(p.dividerColor))
             }
         }
 
@@ -3672,6 +3928,7 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun rebuildKeys() {
+        hideKeyPreview()
         keysContainer.removeAllViews()
         when (currentPage) {
             LayoutPage.ARABIC -> buildArabicKeyboard()
@@ -3929,12 +4186,42 @@ class TafkeekInputMethodService : InputMethodService() {
         keysContainer.addView(bottomRow)
     }
 
+    private fun addNumberRow() {
+        val p = palette()
+        val row = createRowLayout(38)
+        val numTextSp = (prefs.keyboardSize.keyTextSp - 3f).coerceAtLeast(15f)
+        for (d in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")) {
+            val btn = TextView(this).apply {
+                text = d
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(p.keyTextColor))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, numTextSp)
+                background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+                attachKeyTouch(this, previewLabel = d) { handleCharacterKey(d) }
+            }
+            row.addView(btn, weightedParams(1.0f))
+        }
+        keysContainer.addView(row)
+    }
+
     private fun buildArabicKeyboard() {
         val isNeon = prefs.theme == KeyboardTheme.NEON_CYAN
         val rowH = prefs.keyboardSize.rowHeightDp
+        if (prefs.showNumberRow) {
+            addNumberRow()
+        }
+        val showDigitHints = !prefs.showNumberRow
         val row1 = listOf(
-            "ض" to "١", "ص" to "٢", "ث" to "٣", "ق" to "٤", "ف" to "٥",
-            "غ" to "٦", "ع" to "٧", "ه" to "٨", "خ" to "٩", "ح" to "٠",
+            "ض" to (if (showDigitHints) "١" else null),
+            "ص" to (if (showDigitHints) "٢" else null),
+            "ث" to (if (showDigitHints) "٣" else null),
+            "ق" to (if (showDigitHints) "٤" else null),
+            "ف" to (if (showDigitHints) "٥" else null),
+            "غ" to (if (showDigitHints) "٦" else null),
+            "ع" to (if (showDigitHints) "٧" else null),
+            "ه" to (if (showDigitHints) "٨" else null),
+            "خ" to (if (showDigitHints) "٩" else null),
+            "ح" to (if (showDigitHints) "٠" else null),
             "ج" to (if (isNeon) "@" else null)
         )
         addArabicHintRow(row1, rowH)
@@ -4004,14 +4291,12 @@ class TafkeekInputMethodService : InputMethodService() {
             val spaceBtn = createSpecialKey("🎤  ع", p.keyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 handleSpaceKey()
             }.apply {
-                attachKeyTouch(
+                attachSpacebarTouch(
                     this,
-                    variants = null,
                     onLongPress = {
                         vibrateKey()
                         voiceController.toggleListening(prefs.voiceLanguage)
-                    },
-                    onTap = { handleSpaceKey() }
+                    }
                 )
             }
             val dotBtn = createLetterWithHintKey(".", "؟!", listOf("؟", "!", ":", "ً", "ٌ", "ّ"), bgHex = p.fnKeyBg)
@@ -4034,8 +4319,10 @@ class TafkeekInputMethodService : InputMethodService() {
                 vibrateKey()
                 toggleKeyboardLanguage()
             }
-            val spaceBtn = createSpecialKey("العربية", p.keyBg, cornerDp = p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+            val spaceBtn = createSpecialKey("العربية", p.keyBg, cornerDp = p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
                 handleSpaceKey()
+            }.apply {
+                attachSpacebarTouch(this)
             }
             val dotBtn = createCharKey(".", listOf("ً", "ٌ", "ٍ", "ّ", ":", "؟"), bgHex = p.fnKeyBg)
             val enterBtn = createEnterPillKey()
@@ -4071,10 +4358,10 @@ class TafkeekInputMethodService : InputMethodService() {
             val opBtn = TextView(this).apply {
                 text = op
                 gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor(p.fnTextColor))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
-                background = keyDrawable(p.fnKeyBg, cornerDp = 8)
-                attachKeyTouch(this) { handleCharacterKey(op) }
+                background = keyDrawable(p.fnKeyBg, cornerDp = 8, pressedHex = p.keyPressedBg)
+                attachKeyTouch(this, previewLabel = op) { handleCharacterKey(op) }
             }
             leftOpsCol.addView(opBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -4089,15 +4376,17 @@ class TafkeekInputMethodService : InputMethodService() {
             listOf("7", "8", "9")
         )
         for (dRow in digitRows) {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val r = createRowLayout(0).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
             for (digit in dRow) {
                 val btn = TextView(this).apply {
                     text = digit
                     gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
+                    setTextColor(Color.parseColor(p.keyTextColor))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp + 2f)
-                    background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
-                    attachKeyTouch(this) { handleCharacterKey(digit) }
+                    background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+                    attachKeyTouch(this, previewLabel = digit) { handleCharacterKey(digit) }
                 }
                 r.addView(
                     btn,
@@ -4106,7 +4395,7 @@ class TafkeekInputMethodService : InputMethodService() {
                     }
                 )
             }
-            centerGrid.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            centerGrid.addView(r)
         }
 
         // Right column: %, ␣, ⌫
@@ -4116,17 +4405,17 @@ class TafkeekInputMethodService : InputMethodService() {
         val percentBtn = TextView(this).apply {
             text = "%"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(p.fnTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
-            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
-            attachKeyTouch(this) { handleCharacterKey("%") }
+            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+            attachKeyTouch(this, previewLabel = "%") { handleCharacterKey("%") }
         }
         val spaceIconBtn = TextView(this).apply {
             text = "␣"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(p.fnTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp)
-            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
+            background = keyDrawable(p.fnKeyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
             attachKeyTouch(this) { handleSpaceKey() }
         }
         val backBtn = createBackspaceKey(p.fnKeyBg, isNeonPill = prefs.theme == KeyboardTheme.NEON_CYAN)
@@ -4183,10 +4472,10 @@ class TafkeekInputMethodService : InputMethodService() {
         val zeroBtn = TextView(this).apply {
             text = "0"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(p.keyTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sz.keyTextSp + 2f)
-            background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
-            attachKeyTouch(this) { handleCharacterKey("0") }
+            background = keyDrawable(p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+            attachKeyTouch(this, previewLabel = "0") { handleCharacterKey("0") }
         }
         val eqBtn = createCharKey("=", null, bgHex = p.fnKeyBg)
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
@@ -4206,6 +4495,9 @@ class TafkeekInputMethodService : InputMethodService() {
         val p = palette()
         val isNeon = prefs.theme == KeyboardTheme.NEON_CYAN
         val rowH = prefs.keyboardSize.rowHeightDp
+        if (prefs.showNumberRow) {
+            addNumberRow()
+        }
         val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p").map { if (isShiftOn) it.uppercase() else it }
         val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l").map { if (isShiftOn) it.uppercase() else it }
         val r3 = listOf("z", "x", "c", "v", "b", "n", "m").map { if (isShiftOn) it.uppercase() else it }
@@ -4236,8 +4528,10 @@ class TafkeekInputMethodService : InputMethodService() {
             vibrateKey()
             toggleKeyboardLanguage()
         }
-        val spaceBtn = createSpecialKey("English", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+        val spaceBtn = createSpecialKey("English", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
             handleSpaceKey()
+        }.apply {
+            attachSpacebarTouch(this)
         }
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
@@ -4277,8 +4571,10 @@ class TafkeekInputMethodService : InputMethodService() {
             currentPage = LayoutPage.NUMBERS
             rebuildKeys()
         }
-        val spaceBtn = createSpecialKey("مسافة", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, strokeHex = p.keyStroke) {
+        val spaceBtn = createSpecialKey("مسافة", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
             handleSpaceKey()
+        }.apply {
+            attachSpacebarTouch(this)
         }
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
@@ -4316,14 +4612,14 @@ class TafkeekInputMethodService : InputMethodService() {
     ): View {
         val p = palette()
         val container = FrameLayout(this).apply {
-            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
-            attachKeyTouch(this, variants) { handleCharacterKey(letter) }
+            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+            attachKeyTouch(this, variants, previewLabel = letter) { handleCharacterKey(letter) }
         }
 
         val mainLabel = TextView(this).apply {
             text = letter
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(p.keyTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.keyboardSize.keyTextSp)
         }
         container.addView(
@@ -4353,6 +4649,7 @@ class TafkeekInputMethodService : InputMethodService() {
     private fun createRowLayout(heightDp: Int): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            isMotionEventSplittingEnabled = true
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp))
         }
     }
@@ -4366,10 +4663,10 @@ class TafkeekInputMethodService : InputMethodService() {
         return TextView(this).apply {
             this.text = text
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(p.keyTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.keyboardSize.keyTextSp)
-            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke)
-            attachKeyTouch(this, variants) {
+            background = keyDrawable(bgHex ?: p.keyBg, cornerDp = p.keyCornerDp, strokeHex = p.keyStroke, pressedHex = p.keyPressedBg)
+            attachKeyTouch(this, variants, previewLabel = text) {
                 handleCharacterKey(text)
                 if (currentPage == LayoutPage.ENGLISH && isShiftOn) {
                     isShiftOn = false
@@ -4389,13 +4686,14 @@ class TafkeekInputMethodService : InputMethodService() {
         strokeHex: String? = null,
         onClick: () -> Unit
     ): TextView {
+        val p = palette()
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor(textColorHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             if (bold) typeface = Typeface.DEFAULT_BOLD
-            background = keyDrawable(bgHex, cornerDp = cornerDp, strokeHex = strokeHex)
+            background = keyDrawable(bgHex, cornerDp = cornerDp, strokeHex = strokeHex, pressedHex = p.keyPressedBg)
             attachKeyTouch(this, null, onTap = onClick)
         }
     }
@@ -4413,34 +4711,88 @@ class TafkeekInputMethodService : InputMethodService() {
         }
     }
 
+    private fun showKeyPreview(anchor: View, label: String) {
+        if (!prefs.popupOnKeypress || label.isEmpty() || anchor.windowToken == null || anchor.width <= 0) return
+        val p = palette()
+        val popupW = maxOf(anchor.width + dp(12), dp(44))
+        val popupH = dp(52)
+        val lbl = keyPreviewLabel ?: TextView(this).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            elevation = dp(6).toFloat()
+        }.also { keyPreviewLabel = it }
+
+        lbl.text = label
+        lbl.setTextColor(Color.parseColor(p.popupTextColor))
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, (prefs.keyboardSize.keyTextSp + 4f).coerceAtLeast(24f))
+        lbl.background = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor(p.popupBg))
+            p.keyStroke?.let { setStroke(dp(1), Color.parseColor(it)) }
+        }
+
+        val popup = keyPreviewPopup ?: PopupWindow(lbl, popupW, popupH, false).apply {
+            isTouchable = false
+            isClippingEnabled = false
+        }.also { keyPreviewPopup = it }
+
+        val xOff = (anchor.width - popupW) / 2
+        val yOff = -anchor.height - popupH - dp(6)
+        runCatching {
+            if (popup.isShowing) {
+                popup.update(anchor, xOff, yOff, popupW, popupH)
+            } else {
+                popup.width = popupW
+                popup.height = popupH
+                popup.showAsDropDown(anchor, xOff, yOff)
+            }
+        }
+    }
+
+    private fun hideKeyPreview() {
+        runCatching {
+            if (keyPreviewPopup?.isShowing == true) {
+                keyPreviewPopup?.dismiss()
+            }
+        }
+    }
+
     private fun attachKeyTouch(
         view: View,
         variants: List<String>? = null,
+        previewLabel: String? = null,
         onLongPress: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
         var longPressFired = false
+        var firedOnDown = false
         var longPressRunnable: Runnable? = null
         var activePopup: PopupWindow? = null
         var activeVariantButtons: List<Pair<TextView, String>> = emptyList()
+        var lastHoveredIndex = -1
+        val cancelSlop = dp(36)
 
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     longPressFired = false
+                    firedOnDown = false
                     activePopup = null
                     activeVariantButtons = emptyList()
-                    if (prefs.fastTouchOnDown && variants.isNullOrEmpty() && onLongPress == null) {
+                    lastHoveredIndex = -1
+                    if (previewLabel != null) {
+                        showKeyPreview(v, previewLabel)
+                    }
+                    if (prefs.fastTouchOnDown && onLongPress == null) {
+                        firedOnDown = true
                         onTap()
-                    } else if (!variants.isNullOrEmpty() || onLongPress != null) {
-                        if (prefs.fastTouchOnDown && onLongPress == null) {
-                            // Even with fastTouchOnDown, allow holding "ى" etc. if held past delay, or wait:
-                            // wait until UP for keys with variants so ى -> ئ long press always works!
-                        }
+                    }
+                    if (!variants.isNullOrEmpty() || onLongPress != null) {
                         val runnable = Runnable {
                             longPressFired = true
                             v.isPressed = false
+                            hideKeyPreview()
                             if (onLongPress != null) {
                                 onLongPress()
                             } else if (!variants.isNullOrEmpty()) {
@@ -4459,16 +4811,30 @@ class TafkeekInputMethodService : InputMethodService() {
                     if (activePopup != null) {
                         val rx = event.rawX.toInt()
                         val ry = event.rawY.toInt()
-                        val p = palette()
-                        for ((btn, _) in activeVariantButtons) {
+                        var hoveredIndex = -1
+                        for ((idx, pair) in activeVariantButtons.withIndex()) {
+                            val btn = pair.first
                             val loc = IntArray(2)
                             btn.getLocationOnScreen(loc)
                             val hit = rx in loc[0]..(loc[0] + btn.width) &&
                                 ry in (loc[1] - dp(24))..(loc[1] + btn.height + dp(24))
-                            btn.background = keyDrawable(if (hit) "#0D9488" else p.keyBg, cornerDp = 8)
+                            if (hit) {
+                                hoveredIndex = idx
+                                break
+                            }
                         }
-                    } else if (event.x < -dp(18) || event.x > v.width + dp(18) || event.y < -dp(18) || event.y > v.height + dp(18)) {
+                        if (hoveredIndex != lastHoveredIndex) {
+                            lastHoveredIndex = hoveredIndex
+                            val p = palette()
+                            for ((idx, pair) in activeVariantButtons.withIndex()) {
+                                val selected = idx == hoveredIndex
+                                pair.first.background = keyDrawable(if (selected) "#0D9488" else p.keyBg, cornerDp = 8)
+                                pair.first.setTextColor(Color.parseColor(if (selected) "#FFFFFF" else p.keyTextColor))
+                            }
+                        }
+                    } else if (event.x < -cancelSlop || event.x > v.width + cancelSlop || event.y < -cancelSlop || event.y > v.height + cancelSlop) {
                         v.isPressed = false
+                        hideKeyPreview()
                         longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                         longPressRunnable = null
                         longPressFired = true
@@ -4477,6 +4843,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
                 MotionEvent.ACTION_UP -> {
                     v.isPressed = false
+                    hideKeyPreview()
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     longPressRunnable = null
                     val popup = activePopup
@@ -4490,18 +4857,22 @@ class TafkeekInputMethodService : InputMethodService() {
                                 ry in (loc[1] - dp(24))..(loc[1] + btn.height + dp(24))
                         }
                         if (matched != null) {
+                            if (firedOnDown) {
+                                handleBackspace(vibrate = false)
+                            }
                             handleCharacterKey(matched.second)
                             popup.dismiss()
                             activePopup = null
                             activeVariantButtons = emptyList()
                         }
-                    } else if (!longPressFired && (!prefs.fastTouchOnDown || !variants.isNullOrEmpty() || onLongPress != null)) {
+                    } else if (!longPressFired && !firedOnDown) {
                         onTap()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
+                    hideKeyPreview()
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     longPressRunnable = null
                     activePopup?.dismiss()
@@ -4514,8 +4885,89 @@ class TafkeekInputMethodService : InputMethodService() {
         }
     }
 
+    private fun attachSpacebarTouch(
+        view: View,
+        onLongPress: (() -> Unit)? = null
+    ) {
+        var downX = 0f
+        var lastStepX = 0f
+        var didSwipe = false
+        var longPressFired = false
+        var longPressRunnable: Runnable? = null
+        val stepPx = dp(14).toFloat().coerceAtLeast(18f)
+
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    downX = event.rawX
+                    lastStepX = event.rawX
+                    didSwipe = false
+                    longPressFired = false
+                    if (onLongPress != null) {
+                        val r = Runnable {
+                            longPressFired = true
+                            v.isPressed = false
+                            onLongPress()
+                        }
+                        longPressRunnable = r
+                        mainHandler.postDelayed(r, prefs.longPressDelayMs.toLong())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (prefs.spacebarCursorSwipe && !longPressFired) {
+                        val dxTotal = event.rawX - downX
+                        if (!didSwipe && kotlin.math.abs(dxTotal) > stepPx) {
+                            didSwipe = true
+                            longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                            longPressRunnable = null
+                            commitPendingBuffersRaw()
+                            lastStepX = event.rawX
+                        }
+                        if (didSwipe) {
+                            while (event.rawX - lastStepX >= stepPx) {
+                                lastStepX += stepPx
+                                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+                                vibrateKey(lightOnly = true)
+                            }
+                            while (lastStepX - event.rawX >= stepPx) {
+                                lastStepX -= stepPx
+                                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                                vibrateKey(lightOnly = true)
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    longPressRunnable = null
+                    if (!didSwipe && !longPressFired) {
+                        handleSpaceKey()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    longPressRunnable = null
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     private fun createBackspaceKey(bgHex: String, isNeonPill: Boolean = false): TextView {
         val p = palette()
+        var downX = 0f
+        var lastWordStepX = 0f
+        var didSwipeWord = false
+        val startThreshold = dp(28).toFloat()
+        val wordStepPx = dp(26).toFloat().coerceAtLeast(24f)
+
         return TextView(this).apply {
             text = "⌫"
             gravity = Gravity.CENTER
@@ -4524,14 +4976,38 @@ class TafkeekInputMethodService : InputMethodService() {
             background = keyDrawable(
                 bgHex,
                 cornerDp = if (isNeonPill) p.pillCornerDp else p.keyCornerDp,
-                strokeHex = p.keyStroke
+                strokeHex = p.keyStroke,
+                pressedHex = p.keyPressedBg
             )
             setOnTouchListener { v, event ->
-                when (event.action) {
+                when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         v.isPressed = true
+                        downX = event.rawX
+                        lastWordStepX = event.rawX
+                        didSwipeWord = false
                         handleBackspace()
                         startDeleteRepeat()
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!didSwipeWord && downX - event.rawX > startThreshold) {
+                            didSwipeWord = true
+                            stopDeleteRepeat()
+                            lastWordStepX = event.rawX
+                            currentInputConnection?.let {
+                                deleteWordBeforeCursor(it)
+                                vibrateKey(lightOnly = true)
+                            }
+                        } else if (didSwipeWord) {
+                            while (lastWordStepX - event.rawX >= wordStepPx) {
+                                lastWordStepX -= wordStepPx
+                                currentInputConnection?.let {
+                                    deleteWordBeforeCursor(it)
+                                    vibrateKey(lightOnly = true)
+                                }
+                            }
+                        }
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -4619,7 +5095,7 @@ class TafkeekInputMethodService : InputMethodService() {
             val btn = TextView(this).apply {
                 text = variant
                 gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor(p.keyTextColor))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 setPadding(dp(12), dp(4), dp(12), dp(4))
                 background = keyDrawable(p.keyBg, cornerDp = 8)
@@ -4725,43 +5201,67 @@ class TafkeekInputMethodService : InputMethodService() {
         }
     }
 
-    private fun keyDrawable(bgHex: String, cornerDp: Int = 8, strokeHex: String? = null): Drawable {
-        val shape = GradientDrawable().apply {
-            cornerRadius = dp(cornerDp).toFloat()
+    private fun keyDrawable(
+        bgHex: String,
+        cornerDp: Int = 8,
+        strokeHex: String? = null,
+        pressedHex: String? = null
+    ): Drawable {
+        val radius = dp(cornerDp).toFloat()
+        val strokePx = dp(1)
+        val normalShape = GradientDrawable().apply {
+            cornerRadius = radius
             setColor(Color.parseColor(bgHex))
             if (strokeHex != null) {
-                setStroke(dp(1), Color.parseColor(strokeHex))
+                setStroke(strokePx, Color.parseColor(strokeHex))
             }
         }
-        return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#40FFFFFF")), shape, null)
+        val pressedColor = if (pressedHex != null) {
+            Color.parseColor(pressedHex)
+        } else {
+            val base = Color.parseColor(bgHex)
+            Color.rgb(
+                ((Color.red(base) * 3 + 255) / 4).coerceAtMost(255),
+                ((Color.green(base) * 3 + 255) / 4).coerceAtMost(255),
+                ((Color.blue(base) * 3 + 255) / 4).coerceAtMost(255)
+            )
+        }
+        val pressedShape = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(pressedColor)
+            if (strokeHex != null) {
+                setStroke(strokePx, Color.parseColor(strokeHex))
+            }
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressedShape)
+            addState(IntArray(0), normalShape)
+        }
     }
 
-    private fun vibrateKey() {
+    private fun vibrateKey(lightOnly: Boolean = false) {
+        if (!lightOnly && prefs.soundOnKeypress) {
+            cachedAudioManager?.playSoundEffect(AudioManager.FX_KEY_CLICK, -1f)
+        }
         if (!prefs.vibrationEnabled) return
+        val ms = if (lightOnly) {
+            (prefs.vibrationStrengthMs / 2).coerceAtLeast(4)
+        } else {
+            prefs.vibrationStrengthMs
+        }
+        if (ms <= 0) return
+        val vib = cachedVibrator ?: return
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vm?.defaultVibrator?.vibrate(
-                    VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE)
-                )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
-                val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v?.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    v?.vibrate(18)
-                }
+                vib.vibrate(ms.toLong())
             }
         }
     }
 
     private fun dp(value: Int): Int {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics
-        ).toInt()
+        return (value * cachedDensity + 0.5f).toInt()
     }
 }

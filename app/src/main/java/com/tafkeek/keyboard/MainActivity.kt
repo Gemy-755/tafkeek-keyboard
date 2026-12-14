@@ -63,6 +63,7 @@ class MainActivity : Activity() {
 
     private val modeChips = linkedMapOf<KeyboardMode, TextView>()
     private lateinit var themeGboardChip: TextView
+    private lateinit var themeGboardLightChip: TextView
     private lateinit var themeNeonChip: TextView
 
     private lateinit var spacingSingleChip: TextView
@@ -75,6 +76,12 @@ class MainActivity : Activity() {
     private lateinit var autoCorrectSwitch: Switch
     private lateinit var autoCapitalSwitch: Switch
     private lateinit var vibrationSwitch: Switch
+    private lateinit var showNumberRowSwitch: Switch
+    private lateinit var popupOnKeypressSwitch: Switch
+    private lateinit var showKeyBordersSwitch: Switch
+    private lateinit var soundOnKeypressSwitch: Switch
+    private lateinit var spacebarCursorSwipeSwitch: Switch
+    private val vibrationStrengthChips = linkedMapOf<Int, TextView>()
 
     private val gameCountChips = linkedMapOf<GameCategory, TextView>()
     private val gameSplitChips = linkedMapOf<GameCategory, TextView>()
@@ -248,17 +255,22 @@ class MainActivity : Activity() {
         root.addView(createCard { card ->
             card.addView(sectionTitle("3. إعدادات الشكل والمود والتصحيح"))
 
-            card.addView(subLabel("شكل الكيبورد:"))
+            card.addView(subLabel("شكل الكيبورد (Gboard):"))
             val themeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            themeGboardChip = choiceChip("Gboard داكن") {
+            themeGboardChip = choiceChip("🌑 داكن") {
                 prefs.theme = KeyboardTheme.GBOARD_DARK
                 refreshSettingsChips()
             }
-            themeNeonChip = choiceChip("نيون أسود سيان 🩵") {
+            themeGboardLightChip = choiceChip("☀️ فاتح") {
+                prefs.theme = KeyboardTheme.GBOARD_LIGHT
+                refreshSettingsChips()
+            }
+            themeNeonChip = choiceChip("🩵 نيون") {
                 prefs.theme = KeyboardTheme.NEON_CYAN
                 refreshSettingsChips()
             }
             themeRow.addView(themeGboardChip, chipParams())
+            themeRow.addView(themeGboardLightChip, chipParams())
             themeRow.addView(themeNeonChip, chipParams())
             card.addView(themeRow, marginParams(bottomDp = 12))
 
@@ -390,6 +402,36 @@ class MainActivity : Activity() {
                 fastTouchSwitch = (row as ViewGroup).getChildAt(1) as Switch
             })
 
+            card.addView(switchRow("صف أرقام دائم أعلى الحروف (مثل Gboard)", prefs.showNumberRow) { checked ->
+                prefs.showNumberRow = checked
+            }.also { row ->
+                showNumberRowSwitch = (row as ViewGroup).getChildAt(1) as Switch
+            })
+
+            card.addView(switchRow("معاينة الحرف المنبثقة عند الضغط", prefs.popupOnKeypress) { checked ->
+                prefs.popupOnKeypress = checked
+            }.also { row ->
+                popupOnKeypressSwitch = (row as ViewGroup).getChildAt(1) as Switch
+            })
+
+            card.addView(switchRow("إظهار حدود المفاتيح", prefs.showKeyBorders) { checked ->
+                prefs.showKeyBorders = checked
+            }.also { row ->
+                showKeyBordersSwitch = (row as ViewGroup).getChildAt(1) as Switch
+            })
+
+            card.addView(switchRow("صوت عند الضغط على المفاتيح", prefs.soundOnKeypress) { checked ->
+                prefs.soundOnKeypress = checked
+            }.also { row ->
+                soundOnKeypressSwitch = (row as ViewGroup).getChildAt(1) as Switch
+            })
+
+            card.addView(switchRow("السحب على المسطرة لتحريك المؤشر", prefs.spacebarCursorSwipe) { checked ->
+                prefs.spacebarCursorSwipe = checked
+            }.also { row ->
+                spacebarCursorSwipeSwitch = (row as ViewGroup).getChildAt(1) as Switch
+            })
+
             card.addView(switchRow("التصحيح التلقائي عند الضغط على المسطرة", prefs.autoCorrectEnabled) { checked ->
                 prefs.autoCorrectEnabled = checked
             }.also { row ->
@@ -404,9 +446,23 @@ class MainActivity : Activity() {
 
             card.addView(switchRow("اهتزاز خفيف عند لمس المفاتيح", prefs.vibrationEnabled) { checked ->
                 prefs.vibrationEnabled = checked
+                refreshSettingsChips()
             }.also { row ->
                 vibrationSwitch = (row as ViewGroup).getChildAt(1) as Switch
             })
+
+            card.addView(subLabel("قوة الاهتزاز (ms):"))
+            val vibRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val vibOptions = listOf(0 to "إيقاف", 8 to "خفيف", 15 to "متوسط", 25 to "قوي")
+            for ((ms, lbl) in vibOptions) {
+                val chip = choiceChip(lbl) {
+                    prefs.vibrationStrengthMs = ms
+                    refreshSettingsChips()
+                }
+                vibrationStrengthChips[ms] = chip
+                vibRow.addView(chip, chipParams())
+            }
+            card.addView(vibRow, marginParams(bottomDp = 12))
 
             card.addView(subLabel("لغة الإملاء الصوتي (للعربية):"))
             val voiceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -715,6 +771,7 @@ class MainActivity : Activity() {
 
     private fun refreshSettingsChips() {
         styleChoiceChip(themeGboardChip, prefs.theme == KeyboardTheme.GBOARD_DARK, "#334155")
+        styleChoiceChip(themeGboardLightChip, prefs.theme == KeyboardTheme.GBOARD_LIGHT, "#1A73E8")
         styleChoiceChip(themeNeonChip, prefs.theme == KeyboardTheme.NEON_CYAN, "#0891B2")
 
         for ((m, chip) in modeChips) {
@@ -777,9 +834,22 @@ class MainActivity : Activity() {
         for ((cnt, chip) in splitWordCountChips) {
             styleChoiceChip(chip, prefs.splitWordCount == cnt, "#0F766E")
         }
+        for ((ms, chip) in vibrationStrengthChips) {
+            val active = if (ms == 0) {
+                !prefs.vibrationEnabled
+            } else {
+                prefs.vibrationEnabled && prefs.vibrationStrengthMs == ms
+            }
+            styleChoiceChip(chip, active, if (ms == 0) "#475569" else "#0284C7")
+        }
 
         if (::autoCorrectSwitch.isInitialized) {
             fastTouchSwitch.isChecked = prefs.fastTouchOnDown
+            showNumberRowSwitch.isChecked = prefs.showNumberRow
+            popupOnKeypressSwitch.isChecked = prefs.popupOnKeypress
+            showKeyBordersSwitch.isChecked = prefs.showKeyBorders
+            soundOnKeypressSwitch.isChecked = prefs.soundOnKeypress
+            spacebarCursorSwipeSwitch.isChecked = prefs.spacebarCursorSwipe
             autoCorrectSwitch.isChecked = prefs.autoCorrectEnabled
             autoCapitalSwitch.isChecked = prefs.autoReplaceCapital
             vibrationSwitch.isChecked = prefs.vibrationEnabled

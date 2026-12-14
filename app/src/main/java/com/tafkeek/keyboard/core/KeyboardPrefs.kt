@@ -16,8 +16,9 @@ enum class KeyboardMode {
 }
 
 enum class KeyboardTheme {
-    GBOARD_DARK, // الشكل الكلاسيكي الداكن
-    NEON_CYAN    // الشكل النيون الأسود السماوي
+    GBOARD_DARK,  // الشكل الكلاسيكي الداكن (Gboard Material Dark)
+    GBOARD_LIGHT, // الشكل الفاتح (Gboard Material Light)
+    NEON_CYAN     // الشكل النيون الأسود السماوي
 }
 
 enum class UnscrambleWordCountFilter(val targetWordCount: Int?, val labelAr: String) {
@@ -33,6 +34,7 @@ enum class KeyboardSize(
     val keyTextSp: Float,
     val labelAr: String
 ) {
+    SMALL(45, 140, 18.5f, "صغير"),
     MEDIUM(50, 156, 20f, "عادي"),
     LARGE(58, 178, 22f, "كبير"),
     XLARGE(65, 198, 23.5f, "كبير جداً")
@@ -74,9 +76,49 @@ class KeyboardPrefs(context: Context) {
         }
 
     var fastTouchOnDown: Boolean
-        get() = prefs.getBoolean(KEY_FAST_TOUCH_ON_DOWN, false)
+        get() = prefs.getBoolean(KEY_FAST_TOUCH_ON_DOWN, true)
         set(value) {
             prefs.edit().putBoolean(KEY_FAST_TOUCH_ON_DOWN, value).apply()
+        }
+
+    var showNumberRow: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_NUMBER_ROW, value).apply()
+        }
+
+    var popupOnKeypress: Boolean
+        get() = prefs.getBoolean(KEY_POPUP_ON_KEYPRESS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_POPUP_ON_KEYPRESS, value).apply()
+        }
+
+    var soundOnKeypress: Boolean
+        get() = prefs.getBoolean(KEY_SOUND_ON_KEYPRESS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SOUND_ON_KEYPRESS, value).apply()
+        }
+
+    var showKeyBorders: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_KEY_BORDERS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_KEY_BORDERS, value).apply()
+        }
+
+    var spacebarCursorSwipe: Boolean
+        get() = prefs.getBoolean(KEY_SPACEBAR_CURSOR_SWIPE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPACEBAR_CURSOR_SWIPE, value).apply()
+        }
+
+    var vibrationStrengthMs: Int
+        get() = prefs.getInt(KEY_VIBRATION_STRENGTH_MS, 8).coerceIn(0, 40)
+        set(value) {
+            val clamped = value.coerceIn(0, 40)
+            prefs.edit()
+                .putInt(KEY_VIBRATION_STRENGTH_MS, clamped)
+                .putBoolean(KEY_VIBRATION, clamped > 0)
+                .apply()
         }
 
     var longPressDelayMs: Int
@@ -211,9 +253,15 @@ class KeyboardPrefs(context: Context) {
         }
 
     var vibrationEnabled: Boolean
-        get() = prefs.getBoolean(KEY_VIBRATION, true)
+        get() = prefs.getBoolean(KEY_VIBRATION, true) && vibrationStrengthMs > 0
         set(value) {
-            prefs.edit().putBoolean(KEY_VIBRATION, value).apply()
+            val editor = prefs.edit().putBoolean(KEY_VIBRATION, value)
+            if (value && prefs.getInt(KEY_VIBRATION_STRENGTH_MS, 8) == 0) {
+                editor.putInt(KEY_VIBRATION_STRENGTH_MS, 8)
+            } else if (!value) {
+                editor.putInt(KEY_VIBRATION_STRENGTH_MS, 0)
+            }
+            editor.apply()
         }
 
     var keyboardLanguage: String
@@ -269,6 +317,12 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_THEME = "keyboard_theme"
         private const val KEY_KEYBOARD_SIZE = "keyboard_size"
         private const val KEY_FAST_TOUCH_ON_DOWN = "fast_touch_on_down"
+        private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
+        private const val KEY_POPUP_ON_KEYPRESS = "popup_on_keypress"
+        private const val KEY_SOUND_ON_KEYPRESS = "sound_on_keypress"
+        private const val KEY_SHOW_KEY_BORDERS = "show_key_borders"
+        private const val KEY_SPACEBAR_CURSOR_SWIPE = "spacebar_cursor_swipe"
+        private const val KEY_VIBRATION_STRENGTH_MS = "vibration_strength_ms"
         private const val KEY_LONG_PRESS_DELAY_MS = "long_press_delay_ms"
         private const val KEY_UNSCRAMBLE_FILTER = "unscramble_word_count_filter"
         private const val KEY_WORD_SPACING = "word_spacing_mode"
