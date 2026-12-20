@@ -300,13 +300,10 @@ class MainActivity : Activity() {
             card.addView(modeRow2, marginParams(bottomDp = 6))
 
             val modeRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val mFlags = choiceChip("🏳️ أعلام") { prefs.mode = KeyboardMode.FLAGS; refreshSettingsChips() }
-            val mEmojis = choiceChip("😀 إيموجي") { prefs.mode = KeyboardMode.EMOJIS; refreshSettingsChips() }
+            val mEmojis = choiceChip("😀 إيموجي وأعلام") { prefs.mode = KeyboardMode.EMOJIS; refreshSettingsChips() }
             val mQuestions = choiceChip("❓ أسئلة") { prefs.mode = KeyboardMode.QUESTIONS; refreshSettingsChips() }
-            modeChips[KeyboardMode.FLAGS] = mFlags
             modeChips[KeyboardMode.EMOJIS] = mEmojis
             modeChips[KeyboardMode.QUESTIONS] = mQuestions
-            modeRow3.addView(mFlags, chipParams())
             modeRow3.addView(mEmojis, chipParams())
             modeRow3.addView(mQuestions, chipParams())
             card.addView(modeRow3, marginParams(bottomDp = 12))
@@ -780,7 +777,7 @@ class MainActivity : Activity() {
                 KeyboardMode.CAPITALS -> "#D97706"
                 KeyboardMode.WORD_GAME -> "#7C3AED"
                 KeyboardMode.UNSCRAMBLE -> "#059669"
-                KeyboardMode.FLAGS -> "#0F766E"
+                KeyboardMode.FLAGS,
                 KeyboardMode.EMOJIS -> "#BE185D"
                 KeyboardMode.QUESTIONS -> "#4F46E5"
                 KeyboardMode.CALCULATOR -> "#0284C7"

@@ -46,11 +46,15 @@ class KeyboardPrefs(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var mode: KeyboardMode
-        get() = runCatching {
-            KeyboardMode.valueOf(prefs.getString(KEY_MODE, KeyboardMode.SPLIT.name) ?: KeyboardMode.SPLIT.name)
-        }.getOrDefault(KeyboardMode.SPLIT)
+        get() {
+            val raw = runCatching {
+                KeyboardMode.valueOf(prefs.getString(KEY_MODE, KeyboardMode.SPLIT.name) ?: KeyboardMode.SPLIT.name)
+            }.getOrDefault(KeyboardMode.SPLIT)
+            return if (raw == KeyboardMode.FLAGS) KeyboardMode.EMOJIS else raw
+        }
         set(value) {
-            prefs.edit().putString(KEY_MODE, value.name).apply()
+            val normalized = if (value == KeyboardMode.FLAGS) KeyboardMode.EMOJIS else value
+            prefs.edit().putString(KEY_MODE, normalized.name).apply()
         }
 
     var theme: KeyboardTheme

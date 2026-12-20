@@ -1581,6 +1581,16 @@ object EmojiRepository {
                     allEmojis.firstOrNull { entry ->
                         CountryRepository.normalizeArabic(entry.nameAr) == normTok ||
                             entry.aliasesAr.any { CountryRepository.normalizeArabic(it) == normTok }
+                    } ?: CountryRepository.allCountries.firstOrNull { country ->
+                        CountryRepository.normalizeArabic(country.nameAr) == normTok ||
+                            country.aliasesAr.any { CountryRepository.normalizeArabic(it) == normTok }
+                    }?.let { country ->
+                        EmojiEntry(
+                            emoji = country.flag,
+                            nameAr = country.nameAr,
+                            nameEn = country.nameEn,
+                            category = EmojiCategory.SYMBOLS
+                        )
                     }
                 }
         }

@@ -57,4 +57,13 @@ class EmojiRepositoryTest {
 
         assertTrue(EmojiRepository.trailingEmojisLength("نص 🍎 🚗") > 0)
     }
+
+    @Test
+    fun formatsCountryFlagsAndMixedEmojisFirstSplitSecondSolid() {
+        assertEquals("م ص ر لبنان", EmojiRepository.formatEmojisSplitAndSolid("🇪🇬🇱🇧")?.formattedText)
+        assertEquals("ت ر ك م ا ن س ت ا ن برمودا", EmojiRepository.formatEmojisSplitAndSolid("🇹🇲🇧🇲")?.formattedText)
+        assertEquals("م ص ر تفاحة", EmojiRepository.formatEmojisSplitAndSolid("🇪🇬🍎")?.formattedText)
+        assertEquals("ت ف ا ح ة مصر", EmojiRepository.formatEmojisSplitAndSolid("🍎🇪🇬")?.formattedText)
+        assertEquals("م ص ر لبنان", EmojiRepository.formatEmojisSplitAndSolid("مصر لبنان")?.formattedText)
+    }
 }

@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -43,7 +44,6 @@ import com.tafkeek.keyboard.core.EmojiCategory
 import com.tafkeek.keyboard.core.EmojiEntry
 import com.tafkeek.keyboard.core.EmojiFormatResult
 import com.tafkeek.keyboard.core.EmojiRepository
-import com.tafkeek.keyboard.core.FlagFormatResult
 import com.tafkeek.keyboard.core.GameCategory
 import com.tafkeek.keyboard.core.KeyboardMode
 import com.tafkeek.keyboard.core.KeyboardPrefs
@@ -97,16 +97,29 @@ class TafkeekInputMethodService : InputMethodService() {
         val pillCornerDp: Int
     )
 
+    private enum class PickerEmojiTab(val icon: String, val category: EmojiCategory?) {
+        SMILEYS("😀", EmojiCategory.SMILEYS),
+        PEOPLE("👋", EmojiCategory.PEOPLE),
+        ANIMALS("🦁", EmojiCategory.ANIMALS),
+        FOOD("🍎", EmojiCategory.FOOD),
+        SPORTS("⚽", EmojiCategory.SPORTS),
+        TRAVEL("🚗", EmojiCategory.TRAVEL),
+        OBJECTS("💡", EmojiCategory.OBJECTS),
+        SYMBOLS("❤️", EmojiCategory.SYMBOLS),
+        FLAGS("🏳️", null)
+    }
+
     private var currentPage: LayoutPage = LayoutPage.ARABIC
     private var isShiftOn: Boolean = false
     private var isSettingsPanelOpen: Boolean = false
     private var isClipboardPanelOpen: Boolean = false
+    private var isEmojiPickerOpen: Boolean = false
+    private var activeEmojiPickerTab: PickerEmojiTab = PickerEmojiTab.SMILEYS
     private var clipboardPasteAsSplit: Boolean = false
     private var isSentenceBufferOpen: Boolean = false
     private var isGameCommandOpen: Boolean = false
-    private var isFlagsTextSearchOpen: Boolean = false
-    private var isEmojisTextSearchOpen: Boolean = false
     private var isInternalEdit: Boolean = false
+    private var lastInternalEditElapsedMs: Long = 0L
 
     private val sentenceBuffer = StringBuilder()
     private val gameCommandBuffer = StringBuilder()
@@ -114,11 +127,6 @@ class TafkeekInputMethodService : InputMethodService() {
     private val normalComposingBuffer = StringBuilder()
     private val gameLetterBuffer = StringBuilder()
     private val unscrambleBuffer = StringBuilder()
-    private val flagSearchBuffer = StringBuilder()
-    private val flagSelectedCountries = mutableListOf<CountryEntry>()
-    private val emojiSearchBuffer = StringBuilder()
-    private val emojiSelectedEntries = mutableListOf<EmojiEntry>()
-    private var currentEmojiCategory: EmojiCategory = EmojiCategory.ALL
     private val questionBuffer = StringBuilder()
     private val numberRawBuffer = StringBuilder()
     private var lastFormattedNumber: String = ""
@@ -130,8 +138,6 @@ class TafkeekInputMethodService : InputMethodService() {
     private var lastSplitMirrorFormatted: String = ""
     private var clipboardAutoSolutions: List<UnscrambleSolution> = emptyList()
     private var lastAutoSolvedClipboardText: String? = null
-    private var clipboardFlagsSolution: FlagFormatResult? = null
-    private var lastFlagsUndo: String? = null
     private var clipboardEmojisSolution: EmojiFormatResult? = null
     private var lastEmojisUndo: String? = null
     private var clipboardQuestionMatches: List<QuestionMatch> = emptyList()
@@ -151,16 +157,14 @@ class TafkeekInputMethodService : InputMethodService() {
         if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
             rebuildClipboardPanel()
         }
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+        val m = prefs.mode
+        if (m == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = true)
-        }
-        if (prefs.mode == KeyboardMode.FLAGS) {
-            refreshFlagsFromClipboard()
-        }
-        if (prefs.mode == KeyboardMode.EMOJIS) {
+        } else if (m == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        } else if (m == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard(force = true)
         }
-        refreshQuestionFromClipboard(force = true)
     }
 
     private var lastCapitalUndo: Pair<String, String>? = null
@@ -171,24 +175,27 @@ class TafkeekInputMethodService : InputMethodService() {
     private lateinit var rootContainer: LinearLayout
     private lateinit var settingsToggleBtn: TextView
     private lateinit var quickLangTopBtn: TextView
-    private lateinit var clipboardTopBtn: TextView
     private lateinit var voiceBtn: TextView
     private lateinit var contextScrollView: HorizontalScrollView
     private lateinit var contextBarContent: LinearLayout
     private lateinit var keysContainer: LinearLayout
+    private lateinit var settingsScrollContainer: ScrollView
     private lateinit var settingsPanelContainer: LinearLayout
     private lateinit var clipboardScrollContainer: ScrollView
     private lateinit var clipboardPanelContainer: LinearLayout
+    private lateinit var emojiPickerContainer: LinearLayout
 
     private var deleteRepeatRunnable: Runnable? = null
     private var pendingTopBarRunnable: Runnable? = null
     private var lastTopChromeSignature: String = ""
+    private var lastKeysLayoutSignature: String = ""
     private var cachedDensity: Float = 1f
     private var cachedVibrator: Vibrator? = null
     private var cachedAudioManager: AudioManager? = null
     private var cachedClipboardText: String = ""
     private var keyPreviewPopup: PopupWindow? = null
     private var keyPreviewLabel: TextView? = null
+    private var keyPreviewDrawable: GradientDrawable? = null
 
     private fun palette(): ThemePalette {
         val borderColorDark = if (prefs.showKeyBorders) "#3C3F45" else null
@@ -337,6 +344,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 isSettingsPanelOpen = !isSettingsPanelOpen
                 if (isSettingsPanelOpen) {
                     isClipboardPanelOpen = false
+                    isEmojiPickerOpen = false
                 }
                 renderBodyVisibility()
                 updateTopBarAndSuggestions()
@@ -351,25 +359,6 @@ class TafkeekInputMethodService : InputMethodService() {
             setOnClickListener {
                 vibrateKey()
                 toggleKeyboardLanguage()
-            }
-        }
-
-        clipboardTopBtn = TextView(this).apply {
-            text = "📋"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            setOnClickListener {
-                vibrateKey()
-                isClipboardPanelOpen = !isClipboardPanelOpen
-                if (isClipboardPanelOpen) {
-                    isSettingsPanelOpen = false
-                    clipboardPasteAsSplit = (prefs.mode == KeyboardMode.SPLIT)
-                    syncSystemClipboardToHistory()
-                }
-                renderBodyVisibility()
-                updateTopBarAndSuggestions()
             }
         }
 
@@ -409,12 +398,6 @@ class TafkeekInputMethodService : InputMethodService() {
         topBar.addView(
             quickLangTopBtn,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
-                setMargins(0, 0, dp(3), 0)
-            }
-        )
-        topBar.addView(
-            clipboardTopBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
                 setMargins(0, 0, dp(4), 0)
             }
         )
@@ -439,14 +422,21 @@ class TafkeekInputMethodService : InputMethodService() {
         settingsPanelContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(6), dp(4), dp(6), dp(6))
+        }
+        settingsScrollContainer = ScrollView(this).apply {
             visibility = View.GONE
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            isVerticalScrollBarEnabled = true
+            addView(
+                settingsPanelContainer,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
         }
 
         clipboardPanelContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(6), dp(4), dp(6), dp(6))
         }
         clipboardScrollContainer = ScrollView(this).apply {
             visibility = View.GONE
@@ -456,6 +446,12 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
 
+        emojiPickerContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+
+        val panelHeight = dp((prefs.keyboardSize.rowHeightDp * 4) + 22)
         rootContainer.addView(
             topBar,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -465,17 +461,21 @@ class TafkeekInputMethodService : InputMethodService() {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
         rootContainer.addView(
-            settingsPanelContainer,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            settingsScrollContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight)
         )
         rootContainer.addView(
             clipboardScrollContainer,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp((prefs.keyboardSize.rowHeightDp * 4) + 18))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight)
+        )
+        rootContainer.addView(
+            emojiPickerContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight)
         )
 
+        lastKeysLayoutSignature = ""
         applyThemeChrome()
-        rebuildKeys()
-        rebuildSettingsPanel()
+        rebuildKeys(force = true)
         renderBodyVisibility()
         updateTopBarAndSuggestions()
         return rootContainer
@@ -487,10 +487,6 @@ class TafkeekInputMethodService : InputMethodService() {
         normalComposingBuffer.clear()
         gameLetterBuffer.clear()
         unscrambleBuffer.clear()
-        flagSearchBuffer.clear()
-        flagSelectedCountries.clear()
-        emojiSearchBuffer.clear()
-        emojiSelectedEntries.clear()
         questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
@@ -503,36 +499,33 @@ class TafkeekInputMethodService : InputMethodService() {
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
-        lastFlagsUndo = null
         lastEmojisUndo = null
         lastQuestionUndo = null
         statusMessage = ""
         isSettingsPanelOpen = false
         isClipboardPanelOpen = false
-        isFlagsTextSearchOpen = false
-        isEmojisTextSearchOpen = false
+        isEmojiPickerOpen = false
         currentPage = if (prefs.keyboardLanguage == "EN") LayoutPage.ENGLISH else LayoutPage.ARABIC
         syncSystemClipboardToHistory()
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+        val m = prefs.mode
+        if (m == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
-        } else if (prefs.mode == KeyboardMode.FLAGS) {
-            refreshFlagsFromClipboard()
-        } else if (prefs.mode == KeyboardMode.EMOJIS) {
+        } else if (m == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        } else if (m == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard(force = false)
         }
-        refreshQuestionFromClipboard(force = false)
         mainHandler.postDelayed({
             if (::keysContainer.isInitialized) {
                 syncSystemClipboardToHistory()
-                if (prefs.mode == KeyboardMode.FLAGS) refreshFlagsFromClipboard()
-                if (prefs.mode == KeyboardMode.EMOJIS) refreshEmojisFromClipboard()
-                refreshQuestionFromClipboard(force = false)
+                val cur = prefs.mode
+                if (cur == KeyboardMode.EMOJIS) refreshEmojisFromClipboard()
+                if (cur == KeyboardMode.QUESTIONS) refreshQuestionFromClipboard(force = false)
             }
         }, 150L)
         if (::keysContainer.isInitialized) {
             applyThemeChrome()
             rebuildKeys()
-            rebuildSettingsPanel()
             renderBodyVisibility()
             updateTopBarAndSuggestions()
         }
@@ -544,18 +537,20 @@ class TafkeekInputMethodService : InputMethodService() {
         if (isClipboardPanelOpen && ::clipboardPanelContainer.isInitialized) {
             rebuildClipboardPanel()
         }
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
+        val m = prefs.mode
+        if (m == KeyboardMode.UNSCRAMBLE) {
             refreshUnscrambleFromClipboard(force = false)
-        } else if (prefs.mode == KeyboardMode.FLAGS) {
-            refreshFlagsFromClipboard()
-        } else if (prefs.mode == KeyboardMode.EMOJIS) {
+        } else if (m == KeyboardMode.EMOJIS) {
             refreshEmojisFromClipboard()
+        } else if (m == KeyboardMode.QUESTIONS) {
+            refreshQuestionFromClipboard(force = false)
         }
-        refreshQuestionFromClipboard(force = false)
         mainHandler.postDelayed({
             if (::contextBarContent.isInitialized) {
                 syncSystemClipboardToHistory()
-                refreshQuestionFromClipboard(force = false)
+                if (prefs.mode == KeyboardMode.QUESTIONS) {
+                    refreshQuestionFromClipboard(force = false)
+                }
             }
         }, 150L)
     }
@@ -569,7 +564,7 @@ class TafkeekInputMethodService : InputMethodService() {
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (isInternalEdit) return
+        if (isInternalEdit || (SystemClock.uptimeMillis() - lastInternalEditElapsedMs) < 140L) return
         val ic = currentInputConnection
         if (numberRawBuffer.isNotEmpty() || lastFormattedNumber.isNotEmpty()) {
             if (ic != null) {
@@ -583,8 +578,6 @@ class TafkeekInputMethodService : InputMethodService() {
             normalComposingBuffer.isNotEmpty() ||
             gameLetterBuffer.isNotEmpty() ||
             unscrambleBuffer.isNotEmpty() ||
-            flagSearchBuffer.isNotEmpty() ||
-            emojiSearchBuffer.isNotEmpty() ||
             questionBuffer.isNotEmpty()
         if (hasActiveBuffer) {
             val atComposingEnd = candidatesStart >= 0 &&
@@ -641,11 +634,15 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun renderBodyVisibility() {
-        if (::clipboardScrollContainer.isInitialized) {
-            val targetH = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
-            if (clipboardScrollContainer.layoutParams?.height != targetH) {
-                clipboardScrollContainer.layoutParams?.height = targetH
-                clipboardScrollContainer.requestLayout()
+        val targetH = dp((prefs.keyboardSize.rowHeightDp * 4) + 22)
+        listOfNotNull(
+            if (::settingsScrollContainer.isInitialized) settingsScrollContainer else null,
+            if (::clipboardScrollContainer.isInitialized) clipboardScrollContainer else null,
+            if (::emojiPickerContainer.isInitialized) emojiPickerContainer else null
+        ).forEach { panel ->
+            if (panel.layoutParams?.height != targetH) {
+                panel.layoutParams?.height = targetH
+                panel.requestLayout()
             }
         }
         when {
@@ -653,20 +650,175 @@ class TafkeekInputMethodService : InputMethodService() {
                 rebuildSettingsPanel()
                 keysContainer.visibility = View.GONE
                 clipboardScrollContainer.visibility = View.GONE
-                settingsPanelContainer.visibility = View.VISIBLE
+                emojiPickerContainer.visibility = View.GONE
+                settingsScrollContainer.visibility = View.VISIBLE
             }
             isClipboardPanelOpen -> {
                 rebuildClipboardPanel()
                 keysContainer.visibility = View.GONE
-                settingsPanelContainer.visibility = View.GONE
+                settingsScrollContainer.visibility = View.GONE
+                emojiPickerContainer.visibility = View.GONE
                 clipboardScrollContainer.visibility = View.VISIBLE
             }
-            else -> {
-                settingsPanelContainer.visibility = View.GONE
+            isEmojiPickerOpen -> {
+                rebuildEmojiPickerPanel()
+                keysContainer.visibility = View.GONE
+                settingsScrollContainer.visibility = View.GONE
                 clipboardScrollContainer.visibility = View.GONE
+                emojiPickerContainer.visibility = View.VISIBLE
+            }
+            else -> {
+                settingsScrollContainer.visibility = View.GONE
+                clipboardScrollContainer.visibility = View.GONE
+                emojiPickerContainer.visibility = View.GONE
                 keysContainer.visibility = View.VISIBLE
             }
         }
+    }
+
+    private fun toggleEmojiPicker() {
+        vibrateKey()
+        commitPendingBuffersRaw()
+        isEmojiPickerOpen = !isEmojiPickerOpen
+        if (isEmojiPickerOpen) {
+            isSettingsPanelOpen = false
+            isClipboardPanelOpen = false
+        }
+        renderBodyVisibility()
+        updateTopBarAndSuggestions()
+    }
+
+    private fun rebuildEmojiPickerPanel() {
+        emojiPickerContainer.removeAllViews()
+        val p = palette()
+        val isLight = prefs.theme == KeyboardTheme.GBOARD_LIGHT
+        val activeTabColor = if (isLight) "#1A73E8" else "#A8C7FA"
+
+        // Top compact category tab strip (9 icon tabs across full width)
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor(p.topStripBg))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        for (tab in PickerEmojiTab.values()) {
+            val active = activeEmojiPickerTab == tab
+            val tabBtn = TextView(this).apply {
+                text = tab.icon
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                alpha = if (active) 1f else 0.62f
+                background = if (active) {
+                    keyDrawable(
+                        bgHex = if (isLight) "#D2E3FC" else "#3C4043",
+                        cornerDp = 10,
+                        strokeHex = activeTabColor
+                    )
+                } else {
+                    null
+                }
+                setOnClickListener {
+                    vibrateKey(lightOnly = true)
+                    if (activeEmojiPickerTab != tab) {
+                        activeEmojiPickerTab = tab
+                        rebuildEmojiPickerPanel()
+                    }
+                }
+            }
+            tabBar.addView(
+                tabBtn,
+                LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                    setMargins(dp(1), 0, dp(1), 0)
+                }
+            )
+        }
+        emojiPickerContainer.addView(
+            tabBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+        )
+
+        // Scrollable 8-column grid of ONLY the active category
+        val emojis: List<String> = if (activeEmojiPickerTab == PickerEmojiTab.FLAGS) {
+            CountryRepository.allCountries.map { it.flag }
+        } else {
+            val cat = activeEmojiPickerTab.category ?: EmojiCategory.SMILEYS
+            EmojiRepository.emojisForCategory(cat).map { it.emoji }
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+        }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val cols = 8
+        val rippleColor = ColorStateList.valueOf(Color.parseColor(if (isLight) "#20000000" else "#30FFFFFF"))
+        var i = 0
+        while (i < emojis.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            for (c in 0 until cols) {
+                val em = emojis.getOrNull(i + c)
+                if (em != null) {
+                    val cell = TextView(this).apply {
+                        text = em
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                        setTextColor(Color.parseColor(p.keyTextColor))
+                        background = RippleDrawable(rippleColor, null, null)
+                        setOnClickListener {
+                            vibrateKey(lightOnly = true)
+                            commitPendingBuffersRaw()
+                            withInternalEdit { currentInputConnection?.commitText(em, 1) }
+                        }
+                    }
+                    row.addView(cell, LinearLayout.LayoutParams(0, dp(42), 1f))
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(42), 1f))
+                }
+            }
+            grid.addView(row)
+            i += cols
+        }
+        scroll.addView(grid)
+        emojiPickerContainer.addView(
+            scroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        // Bottom bar: [أبج/ABC] [مسافة] [⌫]
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        val backLabel = if (prefs.keyboardLanguage == "EN") "ABC" else "أبج"
+        bottomBar.addView(
+            createSpecialKey(backLabel, p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                isEmojiPickerOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            },
+            weightedParams(1.6f)
+        )
+        bottomBar.addView(
+            createSpecialKey("مسافة", p.keyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
+                vibrateKey()
+                commitPendingBuffersRaw()
+                withInternalEdit { currentInputConnection?.commitText(" ", 1) }
+            },
+            weightedParams(3.8f)
+        )
+        bottomBar.addView(createBackspaceKey(p.fnKeyBg), weightedParams(1.6f))
+        emojiPickerContainer.addView(
+            bottomBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        )
     }
 
     private fun syncSystemClipboardToHistory() {
@@ -693,7 +845,7 @@ class TafkeekInputMethodService : InputMethodService() {
         headerRow.addView(
             TextView(this).apply {
                 text = "📋 الحافظة (${items.size})"
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor(p.keyTextColor))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = Typeface.DEFAULT_BOLD
             },
@@ -762,7 +914,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 text = clipItem
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor(p.keyTextColor))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER_VERTICAL
                 setOnClickListener {
@@ -815,15 +967,15 @@ class TafkeekInputMethodService : InputMethodService() {
                 )
             }
 
-            val flagRes = CountryRepository.formatFlagsSplitAndSolid(clipItem, prefs.wordSpacingMode)
-            if (flagRes != null && CountryRepository.extractFlagEmojis(clipItem).size >= 2) {
+            val emojiRes = EmojiRepository.formatEmojisSplitAndSolid(clipItem, prefs.wordSpacingMode)
+            if (emojiRes != null && EmojiRepository.extractEmojis(clipItem).size >= 2) {
                 row.addView(
-                    panelChoiceButton("🏳️", true, "#0F766E") {
+                    panelChoiceButton("😀", true, "#BE185D") {
                         vibrateKey()
                         detachComposingBuffersAtCursor()
-                        withInternalEdit { currentInputConnection?.commitText(flagRes.formattedText, 1) }
-                        lastFlagsUndo = flagRes.formattedText
-                        statusMessage = "🏳️ ${flagRes.formattedText}"
+                        withInternalEdit { currentInputConnection?.commitText(emojiRes.formattedText, 1) }
+                        lastEmojisUndo = emojiRes.formattedText
+                        statusMessage = "😀 ${emojiRes.formattedText}"
                         isClipboardPanelOpen = false
                         renderBodyVisibility()
                         updateTopBarAndSuggestions()
@@ -833,15 +985,16 @@ class TafkeekInputMethodService : InputMethodService() {
                     }
                 )
             } else {
-                val emojiRes = EmojiRepository.formatEmojisSplitAndSolid(clipItem, prefs.wordSpacingMode)
-                if (emojiRes != null && EmojiRepository.extractEmojis(clipItem).size >= 2) {
+                val qSol = QuestionRepository.solve(clipItem, maxResults = 1).firstOrNull()
+                if (qSol != null) {
+                    val outAns = formatQuestionOut(qSol.entry.answer)
                     row.addView(
-                        panelChoiceButton("😀", true, "#BE185D") {
+                        panelChoiceButton("❓", true, "#4F46E5") {
                             vibrateKey()
                             detachComposingBuffersAtCursor()
-                            withInternalEdit { currentInputConnection?.commitText(emojiRes.formattedText, 1) }
-                            lastEmojisUndo = emojiRes.formattedText
-                            statusMessage = "😀 ${emojiRes.formattedText}"
+                            withInternalEdit { currentInputConnection?.commitText(outAns, 1) }
+                            lastQuestionUndo = Pair(clipItem, outAns)
+                            statusMessage = "❓ $outAns"
                             isClipboardPanelOpen = false
                             renderBodyVisibility()
                             updateTopBarAndSuggestions()
@@ -850,26 +1003,6 @@ class TafkeekInputMethodService : InputMethodService() {
                             setMargins(dp(4), 0, 0, 0)
                         }
                     )
-                } else {
-                    val qSol = QuestionRepository.solve(clipItem, maxResults = 1).firstOrNull()
-                    if (qSol != null) {
-                        val outAns = formatQuestionOut(qSol.entry.answer)
-                        row.addView(
-                            panelChoiceButton("❓", true, "#4F46E5") {
-                                vibrateKey()
-                                detachComposingBuffersAtCursor()
-                                withInternalEdit { currentInputConnection?.commitText(outAns, 1) }
-                                lastQuestionUndo = Pair(clipItem, outAns)
-                                statusMessage = "❓ $outAns"
-                                isClipboardPanelOpen = false
-                                renderBodyVisibility()
-                                updateTopBarAndSuggestions()
-                            }.apply { setPadding(dp(8), dp(5), dp(8), dp(5)) },
-                            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                setMargins(dp(4), 0, 0, 0)
-                            }
-                        )
-                    }
                 }
             }
 
@@ -889,19 +1022,15 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun switchMode(newMode: KeyboardMode) {
+        val targetMode = if (newMode == KeyboardMode.FLAGS) KeyboardMode.EMOJIS else newMode
         vibrateKey()
         commitPendingBuffersRaw()
         isSentenceBufferOpen = false
         isGameCommandOpen = false
         isClipboardPanelOpen = false
-        isFlagsTextSearchOpen = false
-        isEmojisTextSearchOpen = false
+        isEmojiPickerOpen = false
         sentenceBuffer.clear()
         gameCommandBuffer.clear()
-        flagSearchBuffer.clear()
-        flagSelectedCountries.clear()
-        emojiSearchBuffer.clear()
-        emojiSelectedEntries.clear()
         questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
@@ -909,160 +1038,369 @@ class TafkeekInputMethodService : InputMethodService() {
         lastAutoCorrectUndo = null
         lastCalcUndo = null
         lastNumberUndo = null
-        lastFlagsUndo = null
         lastEmojisUndo = null
         lastQuestionUndo = null
         clipboardQuestionMatches = emptyList()
         statusMessage = ""
-        prefs.mode = newMode
-        resetSplitPhraseState(baselineFromCursor = (newMode == KeyboardMode.SPLIT))
-        if (newMode == KeyboardMode.CALCULATOR) {
-            currentPage = LayoutPage.NUMBERS
-            isSettingsPanelOpen = false
-            rebuildKeys()
-            renderBodyVisibility()
-        } else if (newMode == KeyboardMode.FLAGS) {
-            refreshFlagsFromClipboard()
-            isSettingsPanelOpen = false
-            rebuildKeys()
-            renderBodyVisibility()
-        } else if (newMode == KeyboardMode.EMOJIS) {
-            refreshEmojisFromClipboard()
-            isSettingsPanelOpen = false
-            rebuildKeys()
-            renderBodyVisibility()
-        } else {
-            if (newMode == KeyboardMode.UNSCRAMBLE) {
+        prefs.mode = targetMode
+        resetSplitPhraseState(baselineFromCursor = (targetMode == KeyboardMode.SPLIT))
+        when (targetMode) {
+            KeyboardMode.CALCULATOR -> {
+                currentPage = LayoutPage.NUMBERS
+                isSettingsPanelOpen = false
+                rebuildKeys()
+                renderBodyVisibility()
+            }
+            KeyboardMode.EMOJIS, KeyboardMode.FLAGS -> {
+                refreshEmojisFromClipboard()
+                isSettingsPanelOpen = false
+                rebuildKeys()
+                renderBodyVisibility()
+            }
+            KeyboardMode.UNSCRAMBLE -> {
                 refreshUnscrambleFromClipboard(force = false)
-            } else if (newMode == KeyboardMode.QUESTIONS) {
+                rebuildKeys()
+                if (isSettingsPanelOpen) rebuildSettingsPanel()
+            }
+            KeyboardMode.QUESTIONS -> {
                 dismissedQuestionClip = null
                 refreshQuestionFromClipboard(force = true)
+                rebuildKeys()
+                if (isSettingsPanelOpen) rebuildSettingsPanel()
             }
-            rebuildKeys()
-            rebuildSettingsPanel()
+            else -> {
+                rebuildKeys()
+                if (isSettingsPanelOpen) rebuildSettingsPanel()
+            }
         }
         updateTopBarAndSuggestions()
     }
 
     private fun rebuildSettingsPanel() {
         settingsPanelContainer.removeAllViews()
+        val p = palette()
+        val curMode = prefs.mode
 
-        settingsPanelContainer.addView(TextView(this).apply {
-            text = "⚙️ إعدادات الكيبورد والشكل والمود"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(4), dp(2), dp(4), dp(6))
-        })
+        // Header row: Title + [📋 الحافظة] + [✕]
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerRow.addView(
+            TextView(this).apply {
+                text = "⚙️ إعدادات الكيبورد"
+                setTextColor(Color.parseColor(p.keyTextColor))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(2), dp(2), dp(4), dp(2))
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        headerRow.addView(
+            panelChoiceButton("📋 الحافظة", false, "#0284C7") {
+                vibrateKey()
+                isClipboardPanelOpen = true
+                isSettingsPanelOpen = false
+                isEmojiPickerOpen = false
+                clipboardPasteAsSplit = (prefs.mode == KeyboardMode.SPLIT)
+                syncSystemClipboardToHistory()
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            }.apply { setPadding(dp(9), dp(6), dp(9), dp(6)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+        )
+        headerRow.addView(
+            panelChoiceButton("✕", false, "#475569") {
+                vibrateKey()
+                isSettingsPanelOpen = false
+                renderBodyVisibility()
+                updateTopBarAndSuggestions()
+            }.apply { setPadding(dp(10), dp(6), dp(10), dp(6)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        settingsPanelContainer.addView(headerRow, panelRowParams())
 
-        // 1. Mode Selection (3 compact rows x 3 buttons)
-        settingsPanelContainer.addView(panelLabel("اختيار المود:"))
+        // Section 1: Modes (8 modes in 2 compact rows of 4 — Flags merged into Emojis)
+        settingsPanelContainer.addView(panelLabel("الأوضاع:"))
         val modeRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow1.addView(
-            panelChoiceButton("🔤 تفكيك", prefs.mode == KeyboardMode.SPLIT, "#0D9488") {
-                switchMode(KeyboardMode.SPLIT)
-            },
-            equalWeightParams()
-        )
-        modeRow1.addView(
-            panelChoiceButton("🌍 عواصم", prefs.mode == KeyboardMode.CAPITALS, "#D97706") {
-                switchMode(KeyboardMode.CAPITALS)
-            },
-            equalWeightParams()
-        )
-        modeRow1.addView(
-            panelChoiceButton("⌨️ عادي", prefs.mode == KeyboardMode.NORMAL, "#2563EB") {
-                switchMode(KeyboardMode.NORMAL)
-            },
-            equalWeightParams()
-        )
+        modeRow1.addView(panelChoiceButton("🔤 تفكيك", curMode == KeyboardMode.SPLIT, "#0D9488") { switchMode(KeyboardMode.SPLIT) }, equalWeightParams())
+        modeRow1.addView(panelChoiceButton("🌍 عواصم", curMode == KeyboardMode.CAPITALS, "#D97706") { switchMode(KeyboardMode.CAPITALS) }, equalWeightParams())
+        modeRow1.addView(panelChoiceButton("🎯 أوتوبيس", curMode == KeyboardMode.WORD_GAME, "#7C3AED") { switchMode(KeyboardMode.WORD_GAME) }, equalWeightParams())
+        modeRow1.addView(panelChoiceButton("🧩 مبعثرة", curMode == KeyboardMode.UNSCRAMBLE, "#059669") { switchMode(KeyboardMode.UNSCRAMBLE) }, equalWeightParams())
         settingsPanelContainer.addView(modeRow1, panelRowParams())
 
         val modeRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow2.addView(
-            panelChoiceButton("🎯 أوتوبيس", prefs.mode == KeyboardMode.WORD_GAME, "#7C3AED") {
-                switchMode(KeyboardMode.WORD_GAME)
-            },
-            equalWeightParams()
-        )
-        modeRow2.addView(
-            panelChoiceButton("🧩 مبعثرة", prefs.mode == KeyboardMode.UNSCRAMBLE, "#059669") {
-                switchMode(KeyboardMode.UNSCRAMBLE)
-            },
-            equalWeightParams()
-        )
-        modeRow2.addView(
-            panelChoiceButton("🧮 حاسبة", prefs.mode == KeyboardMode.CALCULATOR, "#0284C7") {
-                switchMode(KeyboardMode.CALCULATOR)
-            },
-            equalWeightParams()
-        )
+        modeRow2.addView(panelChoiceButton("😀 إيموجي", curMode == KeyboardMode.EMOJIS, "#BE185D") { switchMode(KeyboardMode.EMOJIS) }, equalWeightParams())
+        modeRow2.addView(panelChoiceButton("❓ أسئلة", curMode == KeyboardMode.QUESTIONS, "#4F46E5") { switchMode(KeyboardMode.QUESTIONS) }, equalWeightParams())
+        modeRow2.addView(panelChoiceButton("🧮 حاسبة", curMode == KeyboardMode.CALCULATOR, "#0284C7") { switchMode(KeyboardMode.CALCULATOR) }, equalWeightParams())
+        modeRow2.addView(panelChoiceButton("⌨️ عادي", curMode == KeyboardMode.NORMAL, "#2563EB") { switchMode(KeyboardMode.NORMAL) }, equalWeightParams())
         settingsPanelContainer.addView(modeRow2, panelRowParams())
 
-        val modeRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow3.addView(
-            panelChoiceButton("🏳️ أعلام", prefs.mode == KeyboardMode.FLAGS, "#0F766E") {
-                switchMode(KeyboardMode.FLAGS)
-            },
-            equalWeightParams()
-        )
-        modeRow3.addView(
-            panelChoiceButton("😀 إيموجي", prefs.mode == KeyboardMode.EMOJIS, "#BE185D") {
-                switchMode(KeyboardMode.EMOJIS)
-            },
-            equalWeightParams()
-        )
-        modeRow3.addView(
-            panelChoiceButton("❓ أسئلة", prefs.mode == KeyboardMode.QUESTIONS, "#4F46E5") {
-                switchMode(KeyboardMode.QUESTIONS)
-            },
-            equalWeightParams()
-        )
-        settingsPanelContainer.addView(modeRow3, panelRowParams())
+        // Section 2: Active Mode Settings (right below modes for instant access)
+        when (curMode) {
+            KeyboardMode.WORD_GAME -> {
+                settingsPanelContainer.addView(panelLabel("🎯 أوتوبيس كومبليت (العدد 0/1/2 + عادي/مفكك):"))
+                val catPairs = listOf(
+                    GameCategory.BOY to GameCategory.GIRL,
+                    GameCategory.ANIMAL to GameCategory.PLANT,
+                    GameCategory.OBJECT to GameCategory.COUNTRY
+                )
+                for ((leftCat, rightCat) in catPairs) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (cat in listOf(leftCat, rightCat)) {
+                        val count = prefs.getGameCategoryCount(cat)
+                        val isSplit = prefs.getGameCategorySplit(cat)
+                        val countBtn = panelChoiceButton("${cat.labelAr}: $count", count > 0, "#6D28D9") {
+                            vibrateKey()
+                            prefs.setGameCategoryCount(cat, (count + 1) % 3)
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        }
+                        val splitBtn = panelChoiceButton(if (isSplit) "مفكك" else "عادي", isSplit, "#0D9488") {
+                            vibrateKey()
+                            prefs.setGameCategorySplit(cat, !isSplit)
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        }
+                        row.addView(countBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+                            setMargins(dp(2), 0, dp(1), 0)
+                        })
+                        row.addView(splitBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply {
+                            setMargins(dp(1), 0, dp(3), 0)
+                        })
+                    }
+                    settingsPanelContainer.addView(row, panelRowParams())
+                }
+                val sepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val sepLabel = when (prefs.gameSeparator) {
+                    "  " -> "الفاصل: مسافتين"
+                    "\n" -> "الفاصل: سطر"
+                    else -> "الفاصل: مسافة"
+                }
+                sepRow.addView(
+                    panelChoiceButton(sepLabel, true, "#334155") {
+                        vibrateKey()
+                        prefs.gameSeparator = when (prefs.gameSeparator) {
+                            " " -> "  "
+                            "  " -> "\n"
+                            else -> " "
+                        }
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                sepRow.addView(
+                    panelChoiceButton(
+                        if (prefs.wordGameAutoInsert) "⚡ إدراج تلقائي" else "👆 بالضغط",
+                        prefs.wordGameAutoInsert,
+                        "#0D9488"
+                    ) {
+                        vibrateKey()
+                        prefs.wordGameAutoInsert = !prefs.wordGameAutoInsert
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                settingsPanelContainer.addView(sepRow, panelRowParams())
+            }
+            KeyboardMode.SPLIT -> {
+                settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
+                for (rowItems in SplitPatternMode.values().toList().chunked(2)) {
+                    val splitRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (sp in rowItems) {
+                        val active = prefs.splitPatternMode == sp
+                        splitRow.addView(
+                            panelChoiceButton(
+                                if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr,
+                                active,
+                                "#0D9488"
+                            ) {
+                                vibrateKey()
+                                prefs.splitPatternMode = sp
+                                resetSplitPhraseState(baselineFromCursor = true)
+                                rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            },
+                            equalWeightParams()
+                        )
+                    }
+                    settingsPanelContainer.addView(splitRow, panelRowParams())
+                }
+                if (prefs.splitPatternMode.usesWordCount) {
+                    val countLabel = if (prefs.splitPatternMode == SplitPatternMode.FIRST_SPLIT_REST_SOLID) {
+                        "عدد الكلمات المفككة (${prefs.splitWordCount}):"
+                    } else {
+                        "عدد الكلمات الصريحة (${prefs.splitWordCount}):"
+                    }
+                    settingsPanelContainer.addView(panelLabel(countLabel))
+                    val countRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (cnt in listOf(1, 2, 3, 4)) {
+                        countRow.addView(
+                            panelChoiceButton("$cnt", prefs.splitWordCount == cnt, "#0F766E") {
+                                vibrateKey()
+                                prefs.splitWordCount = cnt
+                                resetSplitPhraseState(baselineFromCursor = true)
+                                rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            },
+                            equalWeightParams()
+                        )
+                    }
+                    countRow.addView(
+                        panelChoiceButton("−", false, "#334155") {
+                            vibrateKey()
+                            if (prefs.splitWordCount > 1) {
+                                prefs.splitWordCount -= 1
+                                resetSplitPhraseState(baselineFromCursor = true)
+                                rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            }
+                        },
+                        equalWeightParams()
+                    )
+                    countRow.addView(
+                        panelChoiceButton("+", false, "#334155") {
+                            vibrateKey()
+                            if (prefs.splitWordCount < 10) {
+                                prefs.splitWordCount += 1
+                                resetSplitPhraseState(baselineFromCursor = true)
+                                rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            }
+                        },
+                        equalWeightParams()
+                    )
+                    settingsPanelContainer.addView(countRow, panelRowParams())
+                }
+                val splitExtraRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                splitExtraRow.addView(
+                    panelChoiceButton(
+                        if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) "مسافة: 1" else "مسافة: 2",
+                        true,
+                        "#334155"
+                    ) {
+                        vibrateKey()
+                        prefs.wordSpacingMode = if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) {
+                            WordSpacingMode.DOUBLE_SPACE
+                        } else {
+                            WordSpacingMode.SINGLE_SPACE
+                        }
+                        rebuildSettingsPanel()
+                    },
+                    equalWeightParams()
+                )
+                splitExtraRow.addView(
+                    panelChoiceButton("📝 تفكيك جملة", isSentenceBufferOpen, "#0F766E") {
+                        vibrateKey()
+                        isSentenceBufferOpen = true
+                        isGameCommandOpen = false
+                        isSettingsPanelOpen = false
+                        renderBodyVisibility()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                settingsPanelContainer.addView(splitExtraRow, panelRowParams())
+            }
+            KeyboardMode.QUESTIONS -> {
+                settingsPanelContainer.addView(panelLabel("إخراج إجابة الأسئلة:"))
+                val qRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                qRow.addView(
+                    panelChoiceButton("📄 صريح", !prefs.questionAnswerSplit, "#4F46E5") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = false
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                qRow.addView(
+                    panelChoiceButton("✂ مفكك", prefs.questionAnswerSplit, "#0D9488") {
+                        vibrateKey()
+                        prefs.questionAnswerSplit = true
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                settingsPanelContainer.addView(qRow, panelRowParams())
+            }
+            KeyboardMode.UNSCRAMBLE -> {
+                settingsPanelContainer.addView(panelLabel("عدد الكلمات المطلوبة في المبعثر:"))
+                val wcRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (f in UnscrambleWordCountFilter.values()) {
+                    wcRow.addView(
+                        panelChoiceButton(f.labelAr, prefs.unscrambleWordCountFilter == f, "#059669") {
+                            vibrateKey()
+                            prefs.unscrambleWordCountFilter = f
+                            refreshUnscrambleFromClipboard(force = true)
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        },
+                        equalWeightParams()
+                    )
+                }
+                settingsPanelContainer.addView(wcRow, panelRowParams())
+            }
+            KeyboardMode.CAPITALS -> {
+                settingsPanelContainer.addView(panelLabel("إعدادات العواصم:"))
+                val capRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                capRow.addView(
+                    panelChoiceButton("⚡ عواصم تلقائي", prefs.autoReplaceCapital, "#B45309") {
+                        vibrateKey()
+                        prefs.autoReplaceCapital = true
+                        rebuildSettingsPanel()
+                    },
+                    equalWeightParams()
+                )
+                capRow.addView(
+                    panelChoiceButton("👆 بالضغط فقط", !prefs.autoReplaceCapital, "#334155") {
+                        vibrateKey()
+                        prefs.autoReplaceCapital = false
+                        rebuildSettingsPanel()
+                    },
+                    equalWeightParams()
+                )
+                settingsPanelContainer.addView(capRow, panelRowParams())
+            }
+            else -> Unit
+        }
 
-        // 2. Keyboard Visual Theme, Size, Touch Sensitivity & Gboard Settings
-        settingsPanelContainer.addView(panelLabel("شكل الكيبورد وحجمه (Gboard):"))
+        // Section 3: Theme & Height (Gboard)
+        settingsPanelContainer.addView(panelLabel("المظهر والحجم (Gboard):"))
         val themeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         themeRow.addView(
-            panelChoiceButton(
-                "🌑 Gboard داكن",
-                prefs.theme == KeyboardTheme.GBOARD_DARK,
-                "#334155"
-            ) {
+            panelChoiceButton("🌑 Gboard داكن", prefs.theme == KeyboardTheme.GBOARD_DARK, "#334155") {
                 vibrateKey()
                 prefs.theme = KeyboardTheme.GBOARD_DARK
                 applyThemeChrome()
-                rebuildKeys()
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
                 updateTopBarAndSuggestions()
             },
             equalWeightParams()
         )
         themeRow.addView(
-            panelChoiceButton(
-                "☀️ Gboard فاتح",
-                prefs.theme == KeyboardTheme.GBOARD_LIGHT,
-                "#1A73E8"
-            ) {
+            panelChoiceButton("☀️ Gboard فاتح", prefs.theme == KeyboardTheme.GBOARD_LIGHT, "#1A73E8") {
                 vibrateKey()
                 prefs.theme = KeyboardTheme.GBOARD_LIGHT
                 applyThemeChrome()
-                rebuildKeys()
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
                 updateTopBarAndSuggestions()
             },
             equalWeightParams()
         )
         themeRow.addView(
-            panelChoiceButton(
-                "🩵 نيون",
-                prefs.theme == KeyboardTheme.NEON_CYAN,
-                "#0891B2"
-            ) {
+            panelChoiceButton("🩵 نيون", prefs.theme == KeyboardTheme.NEON_CYAN, "#0891B2") {
                 vibrateKey()
                 prefs.theme = KeyboardTheme.NEON_CYAN
                 applyThemeChrome()
-                rebuildKeys()
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
                 updateTopBarAndSuggestions()
             },
@@ -1073,14 +1411,13 @@ class TafkeekInputMethodService : InputMethodService() {
         val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (sz in KeyboardSize.values()) {
             sizeRow.addView(
-                panelChoiceButton(
-                    sz.labelAr,
-                    prefs.keyboardSize == sz,
-                    "#0F766E"
-                ) {
+                panelChoiceButton(sz.labelAr, prefs.keyboardSize == sz, "#0F766E") {
                     vibrateKey()
                     prefs.keyboardSize = sz
-                    rebuildKeys()
+                    val targetH = dp((sz.rowHeightDp * 4) + 22)
+                    settingsScrollContainer.layoutParams?.height = targetH
+                    settingsScrollContainer.requestLayout()
+                    rebuildKeys(force = true)
                     rebuildSettingsPanel()
                 },
                 equalWeightParams()
@@ -1088,27 +1425,20 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         settingsPanelContainer.addView(sizeRow, panelRowParams())
 
-        settingsPanelContainer.addView(panelLabel("إعدادات Gboard والتفاعل:"))
+        // Section 4: Gboard Preferences
+        settingsPanelContainer.addView(panelLabel("التفضيلات:"))
         val gboardRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         gboardRow1.addView(
-            panelChoiceButton(
-                "🔢 صف الأرقام",
-                prefs.showNumberRow,
-                "#1A73E8"
-            ) {
+            panelChoiceButton("🔢 صف الأرقام", prefs.showNumberRow, "#1A73E8") {
                 vibrateKey()
                 prefs.showNumberRow = !prefs.showNumberRow
-                rebuildKeys()
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
             },
             equalWeightParams()
         )
         gboardRow1.addView(
-            panelChoiceButton(
-                "💬 معاينة الحرف",
-                prefs.popupOnKeypress,
-                "#1A73E8"
-            ) {
+            panelChoiceButton("💬 معاينة الحرف", prefs.popupOnKeypress, "#1A73E8") {
                 vibrateKey()
                 prefs.popupOnKeypress = !prefs.popupOnKeypress
                 rebuildSettingsPanel()
@@ -1116,15 +1446,11 @@ class TafkeekInputMethodService : InputMethodService() {
             equalWeightParams()
         )
         gboardRow1.addView(
-            panelChoiceButton(
-                "▢ حدود المفاتيح",
-                prefs.showKeyBorders,
-                "#1A73E8"
-            ) {
+            panelChoiceButton("▢ حدود المفاتيح", prefs.showKeyBorders, "#1A73E8") {
                 vibrateKey()
                 prefs.showKeyBorders = !prefs.showKeyBorders
                 applyThemeChrome()
-                rebuildKeys()
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
             },
             equalWeightParams()
@@ -1133,11 +1459,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
         val gboardRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         gboardRow2.addView(
-            panelChoiceButton(
-                "🔊 صوت المفاتيح",
-                prefs.soundOnKeypress,
-                "#0D9488"
-            ) {
+            panelChoiceButton("🔊 صوت المفاتيح", prefs.soundOnKeypress, "#0D9488") {
                 prefs.soundOnKeypress = !prefs.soundOnKeypress
                 vibrateKey()
                 rebuildSettingsPanel()
@@ -1145,38 +1467,29 @@ class TafkeekInputMethodService : InputMethodService() {
             equalWeightParams()
         )
         gboardRow2.addView(
-            panelChoiceButton(
-                "↔️ سحب المسطرة",
-                prefs.spacebarCursorSwipe,
-                "#0D9488"
-            ) {
+            panelChoiceButton("↔️ سحب المسطرة", prefs.spacebarCursorSwipe, "#0D9488") {
                 vibrateKey()
                 prefs.spacebarCursorSwipe = !prefs.spacebarCursorSwipe
                 rebuildSettingsPanel()
             },
             equalWeightParams()
         )
+        gboardRow2.addView(
+            panelChoiceButton("✅ تصحيح تلقائي", prefs.autoCorrectEnabled, "#15803D") {
+                vibrateKey()
+                prefs.autoCorrectEnabled = !prefs.autoCorrectEnabled
+                rebuildSettingsPanel()
+                updateTopBarAndSuggestions()
+            },
+            equalWeightParams()
+        )
         settingsPanelContainer.addView(gboardRow2, panelRowParams())
 
         val vibRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val vibLevels = listOf(
-            0 to "اهتزاز: إيقاف",
-            8 to "خفيف",
-            15 to "متوسط",
-            25 to "قوي"
-        )
-        for ((ms, lbl) in vibLevels) {
-            val active = if (ms == 0) {
-                !prefs.vibrationEnabled
-            } else {
-                prefs.vibrationEnabled && prefs.vibrationStrengthMs == ms
-            }
+        for ((ms, lbl) in listOf(0 to "اهتزاز: إيقاف", 8 to "خفيف", 15 to "متوسط", 25 to "قوي")) {
+            val active = if (ms == 0) !prefs.vibrationEnabled else prefs.vibrationEnabled && prefs.vibrationStrengthMs == ms
             vibRow.addView(
-                panelChoiceButton(
-                    lbl,
-                    active,
-                    if (ms == 0) "#475569" else "#0284C7"
-                ) {
+                panelChoiceButton(lbl, active, if (ms == 0) "#475569" else "#0284C7") {
                     prefs.vibrationStrengthMs = ms
                     vibrateKey()
                     rebuildSettingsPanel()
@@ -1186,50 +1499,10 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         settingsPanelContainer.addView(vibRow, panelRowParams())
 
-        settingsPanelContainer.addView(panelLabel("حساسية اللمس ومدة الضغط والتصحيح:"))
-        val touchSpeedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        touchSpeedRow.addView(
-            panelChoiceButton(
-                "⚡ لمس فوري (أسرع)",
-                prefs.fastTouchOnDown,
-                "#0284C7"
-            ) {
-                vibrateKey()
-                prefs.fastTouchOnDown = true
-                rebuildKeys()
-                rebuildSettingsPanel()
-            },
-            equalWeightParams()
-        )
-        touchSpeedRow.addView(
-            panelChoiceButton(
-                "👆 لمس قياسي",
-                !prefs.fastTouchOnDown,
-                "#334155"
-            ) {
-                vibrateKey()
-                prefs.fastTouchOnDown = false
-                rebuildKeys()
-                rebuildSettingsPanel()
-            },
-            equalWeightParams()
-        )
-        settingsPanelContainer.addView(touchSpeedRow, panelRowParams())
-
         val delayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val delayOptions = listOf(
-            150 to "150ms",
-            220 to "220ms",
-            320 to "320ms",
-            450 to "450ms"
-        )
-        for ((ms, lbl) in delayOptions) {
+        for ((ms, lbl) in listOf(150 to "150ms", 220 to "220ms", 320 to "320ms", 450 to "450ms")) {
             delayRow.addView(
-                panelChoiceButton(
-                    lbl,
-                    prefs.longPressDelayMs == ms,
-                    "#0284C7"
-                ) {
+                panelChoiceButton(lbl, prefs.longPressDelayMs == ms, "#0284C7") {
                     vibrateKey()
                     prefs.longPressDelayMs = ms
                     rebuildSettingsPanel()
@@ -1239,261 +1512,29 @@ class TafkeekInputMethodService : InputMethodService() {
         }
         settingsPanelContainer.addView(delayRow, panelRowParams())
 
-        val acRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        acRow.addView(
-            panelChoiceButton(
-                "✅ تصحيح بالمسطرة: مفعّل",
-                prefs.autoCorrectEnabled,
-                "#15803D"
-            ) {
+        val touchSpeedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        touchSpeedRow.addView(
+            panelChoiceButton("⚡ لمس فوري", prefs.fastTouchOnDown, "#0284C7") {
                 vibrateKey()
-                prefs.autoCorrectEnabled = true
+                prefs.fastTouchOnDown = true
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
-                updateTopBarAndSuggestions()
             },
             equalWeightParams()
         )
-        acRow.addView(
-            panelChoiceButton(
-                "❌ تصحيح بالمسطرة: متوقف",
-                !prefs.autoCorrectEnabled,
-                "#475569"
-            ) {
+        touchSpeedRow.addView(
+            panelChoiceButton("👆 لمس قياسي", !prefs.fastTouchOnDown, "#334155") {
                 vibrateKey()
-                prefs.autoCorrectEnabled = false
+                prefs.fastTouchOnDown = false
+                rebuildKeys(force = true)
                 rebuildSettingsPanel()
-                updateTopBarAndSuggestions()
             },
             equalWeightParams()
         )
-        settingsPanelContainer.addView(acRow, panelRowParams())
+        settingsPanelContainer.addView(touchSpeedRow, panelRowParams())
 
-        if (prefs.mode == KeyboardMode.SPLIT) {
-            settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
-            for (rowItems in SplitPatternMode.values().toList().chunked(2)) {
-                val splitRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                for (sp in rowItems) {
-                    val active = prefs.splitPatternMode == sp
-                    splitRow.addView(
-                        panelChoiceButton(
-                            if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr,
-                            active,
-                            "#0D9488"
-                        ) {
-                            vibrateKey()
-                            prefs.splitPatternMode = sp
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        },
-                        equalWeightParams()
-                    )
-                }
-                settingsPanelContainer.addView(splitRow, panelRowParams())
-            }
-
-            if (prefs.splitPatternMode.usesWordCount) {
-                val countLabel = if (prefs.splitPatternMode == SplitPatternMode.FIRST_SPLIT_REST_SOLID) {
-                    "عدد الكلمات المفككة (${prefs.splitWordCount}):"
-                } else {
-                    "عدد الكلمات الصريحة (${prefs.splitWordCount}):"
-                }
-                settingsPanelContainer.addView(panelLabel(countLabel))
-                val countRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                for (cnt in listOf(1, 2, 3, 4)) {
-                    countRow.addView(
-                        panelChoiceButton("$cnt", prefs.splitWordCount == cnt, "#0F766E") {
-                            vibrateKey()
-                            prefs.splitWordCount = cnt
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        },
-                        equalWeightParams()
-                    )
-                }
-                countRow.addView(
-                    panelChoiceButton("−", false, "#334155") {
-                        vibrateKey()
-                        if (prefs.splitWordCount > 1) {
-                            prefs.splitWordCount -= 1
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        }
-                    },
-                    equalWeightParams()
-                )
-                countRow.addView(
-                    panelChoiceButton("+", false, "#334155") {
-                        vibrateKey()
-                        if (prefs.splitWordCount < 10) {
-                            prefs.splitWordCount += 1
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        }
-                    },
-                    equalWeightParams()
-                )
-                settingsPanelContainer.addView(countRow, panelRowParams())
-            }
-        }
-
-        if (prefs.mode == KeyboardMode.QUESTIONS) {
-            settingsPanelContainer.addView(panelLabel("إخراج إجابة الأسئلة:"))
-            val qRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            qRow.addView(
-                panelChoiceButton("📄 صريح", !prefs.questionAnswerSplit, "#4F46E5") {
-                    vibrateKey()
-                    prefs.questionAnswerSplit = false
-                    rebuildSettingsPanel()
-                    rebuildKeys()
-                    updateTopBarAndSuggestions()
-                },
-                equalWeightParams()
-            )
-            qRow.addView(
-                panelChoiceButton("✂ مفكك", prefs.questionAnswerSplit, "#0D9488") {
-                    vibrateKey()
-                    prefs.questionAnswerSplit = true
-                    rebuildSettingsPanel()
-                    rebuildKeys()
-                    updateTopBarAndSuggestions()
-                },
-                equalWeightParams()
-            )
-            settingsPanelContainer.addView(qRow, panelRowParams())
-        }
-
-        if (prefs.mode == KeyboardMode.UNSCRAMBLE) {
-            settingsPanelContainer.addView(panelLabel("عدد الكلمات المطلوبة في المبعثر:"))
-            val wcRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (f in UnscrambleWordCountFilter.values()) {
-                wcRow.addView(
-                    panelChoiceButton(
-                        f.labelAr,
-                        prefs.unscrambleWordCountFilter == f,
-                        "#059669"
-                    ) {
-                        vibrateKey()
-                        prefs.unscrambleWordCountFilter = f
-                        refreshUnscrambleFromClipboard(force = true)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    },
-                    equalWeightParams()
-                )
-            }
-            settingsPanelContainer.addView(wcRow, panelRowParams())
-        }
-
-        // 3. Word Game Category Counters (0/1/2) & Per-Category Split Toggle (عادي/مفكك)
-        if (prefs.mode == KeyboardMode.WORD_GAME) {
-            settingsPanelContainer.addView(panelLabel("أوتوبيس (اضغط الرقم 0/1/2 واضغط عادي/مفكك لكل فئة):"))
-            val catPairs = listOf(
-                GameCategory.BOY to GameCategory.GIRL,
-                GameCategory.ANIMAL to GameCategory.PLANT,
-                GameCategory.OBJECT to GameCategory.COUNTRY
-            )
-            for ((leftCat, rightCat) in catPairs) {
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                for (cat in listOf(leftCat, rightCat)) {
-                    val count = prefs.getGameCategoryCount(cat)
-                    val isSplit = prefs.getGameCategorySplit(cat)
-                    val countBtn = panelChoiceButton("${cat.labelAr}: $count", count > 0, "#6D28D9") {
-                        vibrateKey()
-                        val next = (count + 1) % 3
-                        prefs.setGameCategoryCount(cat, next)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    }
-                    val splitBtn = panelChoiceButton(
-                        if (isSplit) "مفكك" else "عادي",
-                        isSplit,
-                        "#0D9488"
-                    ) {
-                        vibrateKey()
-                        prefs.setGameCategorySplit(cat, !isSplit)
-                        rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    }
-                    row.addView(countBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply {
-                        setMargins(dp(2), 0, dp(1), 0)
-                    })
-                    row.addView(splitBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply {
-                        setMargins(dp(1), 0, dp(3), 0)
-                    })
-                }
-                settingsPanelContainer.addView(row, panelRowParams())
-            }
-            val sepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val sepLabel = when (prefs.gameSeparator) {
-                "  " -> "الفاصل: مسافتين"
-                "\n" -> "الفاصل: سطر جديد"
-                else -> "الفاصل: مسافة"
-            }
-            sepRow.addView(
-                panelChoiceButton(sepLabel, true, "#334155") {
-                    vibrateKey()
-                    prefs.gameSeparator = when (prefs.gameSeparator) {
-                        " " -> "  "
-                        "  " -> "\n"
-                        else -> " "
-                    }
-                    rebuildSettingsPanel()
-                    updateTopBarAndSuggestions()
-                },
-                equalWeightParams()
-            )
-            settingsPanelContainer.addView(sepRow, panelRowParams())
-        } else {
-            val extraRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            extraRow.addView(
-                panelChoiceButton(
-                    if (prefs.autoReplaceCapital) "⚡ عواصم 3 حروف: تلقائي" else "👆 عواصم: بالضغط",
-                    prefs.autoReplaceCapital,
-                    "#B45309"
-                ) {
-                    vibrateKey()
-                    prefs.autoReplaceCapital = !prefs.autoReplaceCapital
-                    rebuildSettingsPanel()
-                },
-                equalWeightParams()
-            )
-            extraRow.addView(
-                panelChoiceButton(
-                    if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) "مسافة التفكيك: 1" else "مسافة التفكيك: 2",
-                    true,
-                    "#334155"
-                ) {
-                    vibrateKey()
-                    prefs.wordSpacingMode = if (prefs.wordSpacingMode == WordSpacingMode.SINGLE_SPACE) {
-                        WordSpacingMode.DOUBLE_SPACE
-                    } else {
-                        WordSpacingMode.SINGLE_SPACE
-                    }
-                    rebuildSettingsPanel()
-                },
-                equalWeightParams()
-            )
-            settingsPanelContainer.addView(extraRow, panelRowParams())
-        }
-
-        // 4. Bottom Action Row
+        // Section 5: Quick Tools
         val toolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        toolsRow.addView(
-            panelChoiceButton("📝 تفكيك جملة", isSentenceBufferOpen, "#0F766E") {
-                vibrateKey()
-                prefs.mode = KeyboardMode.SPLIT
-                isSentenceBufferOpen = true
-                isGameCommandOpen = false
-                isSettingsPanelOpen = false
-                renderBodyVisibility()
-                updateTopBarAndSuggestions()
-            },
-            equalWeightParams()
-        )
         toolsRow.addView(
             panelChoiceButton("📋 فكك الحافظة", false, "#334155") {
                 vibrateKey()
@@ -1505,7 +1546,7 @@ class TafkeekInputMethodService : InputMethodService() {
             equalWeightParams()
         )
         toolsRow.addView(
-            panelChoiceButton("🔧 التطبيق", false, "#334155") {
+            panelChoiceButton("🔧 إعدادات التطبيق", false, "#334155") {
                 vibrateKey()
                 openAppSettings()
             },
@@ -1513,7 +1554,6 @@ class TafkeekInputMethodService : InputMethodService() {
         )
         settingsPanelContainer.addView(toolsRow, panelRowParams())
 
-        val p = palette()
         val closeBtn = TextView(this).apply {
             text = "✓ رجوع للوحة المفاتيح"
             gravity = Gravity.CENTER
@@ -1601,32 +1641,17 @@ class TafkeekInputMethodService : InputMethodService() {
                     statusMessage = "لم أجد حلاً لـ: $spoken"
                 }
             }
-            KeyboardMode.FLAGS -> {
-                val res = CountryRepository.formatFlagsSplitAndSolid(spoken, prefs.wordSpacingMode)
-                if (res != null) {
-                    flagSelectedCountries.clear()
-                    flagSearchBuffer.clear()
-                    ic.finishComposingText()
-                    ic.commitText(res.formattedText, 1)
-                    lastFlagsUndo = res.formattedText
-                    statusMessage = "🏳️ ${res.formattedText}"
-                } else {
-                    ic.commitText(spoken, 1)
-                    statusMessage = "اذكر اسم دولتين مثل: مصر لبنان"
-                }
-            }
+            KeyboardMode.FLAGS,
             KeyboardMode.EMOJIS -> {
                 val res = EmojiRepository.formatEmojisSplitAndSolid(spoken, prefs.wordSpacingMode)
                 if (res != null) {
-                    emojiSelectedEntries.clear()
-                    emojiSearchBuffer.clear()
                     ic.finishComposingText()
                     ic.commitText(res.formattedText, 1)
                     lastEmojisUndo = res.formattedText
                     statusMessage = "😀 ${res.formattedText}"
                 } else {
                     ic.commitText(spoken, 1)
-                    statusMessage = "اذكر اسم إيموجيين مثل: تفاحة سيارة"
+                    statusMessage = "اذكر اسم إيموجيين أو دولتين مثل: تفاحة سيارة أو مصر لبنان"
                 }
             }
             KeyboardMode.QUESTIONS -> {
@@ -1678,6 +1703,7 @@ class TafkeekInputMethodService : InputMethodService() {
         try {
             block()
         } finally {
+            lastInternalEditElapsedMs = SystemClock.uptimeMillis()
             isInternalEdit = false
         }
     }
@@ -1690,8 +1716,6 @@ class TafkeekInputMethodService : InputMethodService() {
         normalComposingBuffer.clear()
         gameLetterBuffer.clear()
         unscrambleBuffer.clear()
-        flagSearchBuffer.clear()
-        emojiSearchBuffer.clear()
         questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
@@ -2095,16 +2119,8 @@ class TafkeekInputMethodService : InputMethodService() {
                 statusMessage = ""
                 scheduleTopBarUpdate(45L)
             }
-            KeyboardMode.FLAGS -> {
-                flagSearchBuffer.clear()
-                withInternalEdit { ic.commitText(text, 1) }
-                if (statusMessage.isNotEmpty()) {
-                    statusMessage = ""
-                    scheduleTopBarUpdate(35L)
-                }
-            }
+            KeyboardMode.FLAGS,
             KeyboardMode.EMOJIS -> {
-                emojiSearchBuffer.clear()
                 withInternalEdit { ic.commitText(text, 1) }
                 if (statusMessage.isNotEmpty()) {
                     statusMessage = ""
@@ -2717,55 +2733,6 @@ class TafkeekInputMethodService : InputMethodService() {
         updateTopBarAndSuggestions()
     }
 
-    private fun refreshFlagsFromClipboard() {
-        val clipText = getLatestClipboardText(forceRefresh = true)
-        if (clipText.isEmpty()) return
-        val flags = CountryRepository.extractFlagEmojis(clipText)
-        clipboardFlagsSolution = if (flags.isNotEmpty()) {
-            CountryRepository.formatFlagsSplitAndSolid(clipText, prefs.wordSpacingMode)
-        } else {
-            null
-        }
-        if (::contextBarContent.isInitialized && prefs.mode == KeyboardMode.FLAGS) {
-            updateTopBarAndSuggestions()
-        }
-    }
-
-    private fun solveFlagsFromClipboardNow() {
-        val clipText = getLatestClipboardText(forceRefresh = true)
-        val res = if (clipText.isNotEmpty()) {
-            CountryRepository.formatFlagsSplitAndSolid(clipText, prefs.wordSpacingMode)
-        } else {
-            null
-        }
-        if (res != null && res.countries.isNotEmpty()) {
-            withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
-            lastFlagsUndo = res.formattedText
-            clipboardFlagsSolution = null
-            statusMessage = "🏳️ ${res.formattedText}"
-        } else {
-            clipboardFlagsSolution = null
-        }
-        updateTopBarAndSuggestions()
-    }
-
-    private fun selectFlagCountry(country: CountryEntry) {
-        lastFlagsUndo = null
-        flagSelectedCountries.add(country)
-        if (flagSelectedCountries.size >= 2) {
-            val c1 = flagSelectedCountries[0]
-            val c2 = flagSelectedCountries[1]
-            val formatted = "${TextSplitter.splitText(c1.nameAr, prefs.wordSpacingMode)} ${c2.nameAr}"
-            withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
-            lastFlagsUndo = formatted
-            flagSelectedCountries.clear()
-            statusMessage = "🏳️ ${c1.flag}${c2.flag} ← $formatted"
-        } else {
-            statusMessage = ""
-        }
-        updateTopBarAndSuggestions()
-    }
-
     private fun refreshEmojisFromClipboard() {
         val clipText = getLatestClipboardText(forceRefresh = true)
         if (clipText.isEmpty()) return
@@ -2794,24 +2761,7 @@ class TafkeekInputMethodService : InputMethodService() {
             statusMessage = "😀 ${res.formattedText}"
         } else {
             clipboardEmojisSolution = null
-        }
-        updateTopBarAndSuggestions()
-    }
-
-    private fun selectEmojiEntry(entry: EmojiEntry) {
-        lastEmojisUndo = null
-        emojiSelectedEntries.add(entry)
-        if (emojiSelectedEntries.size >= 2) {
-            val e1 = emojiSelectedEntries[0]
-            val e2 = emojiSelectedEntries[1]
-            val sep = if (prefs.wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
-            val formatted = "${TextSplitter.splitText(e1.nameAr, prefs.wordSpacingMode)}$sep${e2.nameAr}"
-            withInternalEdit { currentInputConnection?.commitText(formatted, 1) }
-            lastEmojisUndo = formatted
-            emojiSelectedEntries.clear()
-            statusMessage = "😀 ${e1.emoji}${e2.emoji} ← $formatted"
-        } else {
-            statusMessage = ""
+            statusMessage = "انسخ إيموجيين أو علمين مثل 🍎🚗 أو 🇪🇬🇱🇧 أولاً"
         }
         updateTopBarAndSuggestions()
     }
@@ -2831,59 +2781,6 @@ class TafkeekInputMethodService : InputMethodService() {
             cachedClipboardText = fallback
         }
         return fallback
-    }
-
-    private fun addCopiedClipboardChipIfAny(accentHex: String = "#334155") {
-        val clip = getLatestClipboardText()
-        if (clip.isEmpty()) return
-        val preview = if (clip.length > 26) clip.take(26) + "…" else clip
-        contextBarContent.addView(createActionChip("📋 $preview", accentHex) {
-            vibrateKey()
-            val ic = currentInputConnection ?: return@createActionChip
-            detachComposingBuffersAtCursor()
-            when (prefs.mode) {
-                KeyboardMode.SPLIT -> {
-                    val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(clip) else clip
-                    val split = TextSplitter.splitText(processed, prefs.wordSpacingMode, prefs.splitPatternMode, prefs.splitWordCount)
-                    val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
-                    val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
-                    withInternalEdit { ic.commitText(prefix + split, 1) }
-                }
-                KeyboardMode.CAPITALS -> {
-                    val cap = CountryRepository.search(clip).firstOrNull()?.displayCapital
-                    withInternalEdit { ic.commitText(cap ?: clip, 1) }
-                }
-                KeyboardMode.WORD_GAME -> {
-                    val sol = WordGameRepository.parseAndSolve(clip, prefs.getAllGameCategoryConfigs(), prefs.gameSeparator)
-                    withInternalEdit { ic.commitText(sol?.formattedText ?: clip, 1) }
-                }
-                KeyboardMode.UNSCRAMBLE -> {
-                    refreshUnscrambleFromClipboard(force = true)
-                    if (clipboardAutoSolutions.isEmpty()) {
-                        withInternalEdit { ic.commitText(clip, 1) }
-                    }
-                }
-                KeyboardMode.FLAGS -> {
-                    val res = CountryRepository.formatFlagsSplitAndSolid(clip, prefs.wordSpacingMode)
-                    withInternalEdit { ic.commitText(res?.formattedText ?: clip, 1) }
-                }
-                KeyboardMode.EMOJIS -> {
-                    val res = EmojiRepository.formatEmojisSplitAndSolid(clip, prefs.wordSpacingMode)
-                    withInternalEdit { ic.commitText(res?.formattedText ?: clip, 1) }
-                }
-                KeyboardMode.QUESTIONS -> {
-                    val qSol = QuestionRepository.solve(clip, maxResults = 1).firstOrNull()
-                    val out = qSol?.let { formatQuestionOut(it.entry.answer) } ?: clip
-                    withInternalEdit { ic.commitText(out, 1) }
-                }
-                KeyboardMode.CALCULATOR,
-                KeyboardMode.NORMAL -> {
-                    val math = MathEvaluator.evaluateTrailingExpression(clip)
-                    withInternalEdit { ic.commitText(math?.formattedResult ?: clip, 1) }
-                }
-            }
-            updateTopBarAndSuggestions()
-        })
     }
 
     private fun formatQuestionOut(rawAnswer: String): String {
@@ -3038,13 +2935,6 @@ class TafkeekInputMethodService : InputMethodService() {
             quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
             quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
 
-            clipboardTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
-            clipboardTopBtn.background = keyDrawable(
-                if (isClipboardPanelOpen) "#0284C7" else p.fnKeyBg,
-                cornerDp = 18,
-                strokeHex = if (isClipboardPanelOpen) "#38BDF8" else p.keyStroke
-            )
-
             if (voiceController.isListening) {
                 voiceBtn.text = "⏹"
                 voiceBtn.setTextColor(Color.WHITE)
@@ -3190,7 +3080,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         vibrateKey()
                         val vals = SplitPatternMode.values()
                         prefs.splitPatternMode = vals[(vals.indexOf(prefs.splitPatternMode) + 1) % vals.size]
-                        rebuildSettingsPanel()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
                     if (prefs.splitPatternMode.usesWordCount) {
@@ -3198,7 +3088,7 @@ class TafkeekInputMethodService : InputMethodService() {
                             vibrateKey()
                             if (prefs.splitWordCount > 1) {
                                 prefs.splitWordCount -= 1
-                                rebuildSettingsPanel()
+                                if (isSettingsPanelOpen) rebuildSettingsPanel()
                                 updateTopBarAndSuggestions()
                             }
                         })
@@ -3206,7 +3096,7 @@ class TafkeekInputMethodService : InputMethodService() {
                             vibrateKey()
                             if (prefs.splitWordCount < 10) {
                                 prefs.splitWordCount += 1
-                                rebuildSettingsPanel()
+                                if (isSettingsPanelOpen) rebuildSettingsPanel()
                                 updateTopBarAndSuggestions()
                             }
                         })
@@ -3242,9 +3132,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         }
                     }
                     if (bufStr.isNotEmpty()) {
-                        contextBarContent.addView(createInfoLabel(bufStr, "#E2E8F0"))
-                    } else {
-                        addCopiedClipboardChipIfAny("#334155")
+                        contextBarContent.addView(createInfoLabel(bufStr, p.keyTextColor))
                     }
                 } else if (liveMath == null) {
                     for (sp in SplitPatternMode.values()) {
@@ -3255,7 +3143,7 @@ class TafkeekInputMethodService : InputMethodService() {
                             vibrateKey()
                             prefs.splitPatternMode = sp
                             resetSplitPhraseState(baselineFromCursor = true)
-                            rebuildSettingsPanel()
+                            if (isSettingsPanelOpen) rebuildSettingsPanel()
                             updateTopBarAndSuggestions()
                         })
                         if (active && sp.usesWordCount) {
@@ -3264,7 +3152,7 @@ class TafkeekInputMethodService : InputMethodService() {
                                 if (prefs.splitWordCount > 1) {
                                     prefs.splitWordCount -= 1
                                     resetSplitPhraseState(baselineFromCursor = true)
-                                    rebuildSettingsPanel()
+                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
                                     updateTopBarAndSuggestions()
                                 }
                             })
@@ -3273,7 +3161,7 @@ class TafkeekInputMethodService : InputMethodService() {
                                 if (prefs.splitWordCount < 10) {
                                     prefs.splitWordCount += 1
                                     resetSplitPhraseState(baselineFromCursor = true)
-                                    rebuildSettingsPanel()
+                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
                                     updateTopBarAndSuggestions()
                                 }
                             })
@@ -3293,7 +3181,6 @@ class TafkeekInputMethodService : InputMethodService() {
                         renderBodyVisibility()
                         updateTopBarAndSuggestions()
                     })
-                    addCopiedClipboardChipIfAny("#334155")
                 }
             }
             KeyboardMode.CAPITALS -> {
@@ -3331,9 +3218,6 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         })
                     }
-                    if (liveMath == null) {
-                        addCopiedClipboardChipIfAny("#92400E")
-                    }
                 }
             }
             KeyboardMode.WORD_GAME -> {
@@ -3357,9 +3241,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         updateTopBarAndSuggestions()
                     })
                     if (typed.isNotEmpty()) {
-                        contextBarContent.addView(createInfoLabel(typed, "#E2E8F0"))
-                    } else {
-                        addCopiedClipboardChipIfAny("#6D28D9")
+                        contextBarContent.addView(createInfoLabel(typed, p.keyTextColor))
                     }
                 } else if (gameLetterBuffer.isNotEmpty()) {
                     val sol = WordGameRepository.parseAndSolve(
@@ -3394,7 +3276,6 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         }
                     )
-                    addCopiedClipboardChipIfAny("#6D28D9")
                 }
             }
             KeyboardMode.UNSCRAMBLE -> {
@@ -3444,61 +3325,9 @@ class TafkeekInputMethodService : InputMethodService() {
                         clipboardAutoSolutions = emptyList()
                         updateTopBarAndSuggestions()
                     })
-                } else {
-                    addCopiedClipboardChipIfAny("#059669")
                 }
             }
-            KeyboardMode.FLAGS -> {
-                val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
-                val trailingSpanLen = CountryRepository.trailingFlagsLength(before)
-                val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
-                val inlineFlags = if (trailingText.isNotEmpty()) CountryRepository.extractFlagEmojis(trailingText) else emptyList()
-                val inlineRes = if (inlineFlags.isNotEmpty()) CountryRepository.formatFlagsSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
-                if (inlineRes != null && inlineRes.countries.isNotEmpty()) {
-                    val flagSeq = inlineFlags.joinToString("")
-                    contextBarContent.addView(createActionChip("🏳️ حوّل لـ ${inlineRes.formattedText}", "#0F766E") {
-                        vibrateKey()
-                        val ic = currentInputConnection
-                        if (ic != null && trailingSpanLen > 0 && before.endsWith(trailingText)) {
-                            withInternalEdit {
-                                ic.deleteSurroundingText(trailingSpanLen, 0)
-                                ic.commitText(inlineRes.formattedText, 1)
-                            }
-                            lastFlagsUndo = inlineRes.formattedText
-                            statusMessage = "🏳️ $flagSeq ← ${inlineRes.formattedText}"
-                            updateTopBarAndSuggestions()
-                        }
-                    })
-                }
-
-                val clipRes = clipboardFlagsSolution
-                val solveLabel = if (clipRes != null && clipRes.countries.isNotEmpty()) {
-                    "📋 حل الحافظة ← ${clipRes.formattedText}"
-                } else {
-                    "📋 حل الحافظة"
-                }
-                contextBarContent.addView(createActionChip(solveLabel, "#059669") {
-                    vibrateKey()
-                    solveFlagsFromClipboardNow()
-                })
-
-                val undoTxt = lastFlagsUndo
-                if (undoTxt != null) {
-                    contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
-                        vibrateKey()
-                        val ic = currentInputConnection
-                        if (ic != null) {
-                            val tail = ic.getTextBeforeCursor(undoTxt.length, 0)?.toString()
-                            if (tail == undoTxt) {
-                                withInternalEdit { ic.deleteSurroundingText(undoTxt.length, 0) }
-                            }
-                        }
-                        lastFlagsUndo = null
-                        statusMessage = ""
-                        updateTopBarAndSuggestions()
-                    })
-                }
-            }
+            KeyboardMode.FLAGS,
             KeyboardMode.EMOJIS -> {
                 val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
                 val trailingSpanLen = EmojiRepository.trailingEmojisLength(before)
@@ -3597,13 +3426,13 @@ class TafkeekInputMethodService : InputMethodService() {
                     contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
                         vibrateKey()
                         prefs.questionAnswerSplit = false
-                        rebuildSettingsPanel()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
                     contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
                         vibrateKey()
                         prefs.questionAnswerSplit = true
-                        rebuildSettingsPanel()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
                     contextBarContent.addView(createActionChip("✕", "#475569") {
@@ -3692,13 +3521,13 @@ class TafkeekInputMethodService : InputMethodService() {
                     contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
                         vibrateKey()
                         prefs.questionAnswerSplit = false
-                        rebuildSettingsPanel()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
                     contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
                         vibrateKey()
                         prefs.questionAnswerSplit = true
-                        rebuildSettingsPanel()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
                         updateTopBarAndSuggestions()
                     })
 
@@ -3749,11 +3578,7 @@ class TafkeekInputMethodService : InputMethodService() {
                     }
                 }
             }
-            KeyboardMode.CALCULATOR -> {
-                if (liveMath == null) {
-                    addCopiedClipboardChipIfAny("#0284C7")
-                }
-            }
+            KeyboardMode.CALCULATOR -> Unit
             KeyboardMode.NORMAL -> {
                 val typingWord = normalComposingBuffer.toString()
                 if (typingWord.isNotEmpty()) {
@@ -3927,7 +3752,12 @@ class TafkeekInputMethodService : InputMethodService() {
         startActivity(intent)
     }
 
-    private fun rebuildKeys() {
+    private fun rebuildKeys(force: Boolean = false) {
+        val sig = "$currentPage|${prefs.theme}|${prefs.keyboardSize}|${prefs.showNumberRow}|${prefs.showKeyBorders}|$isShiftOn"
+        if (!force && keysContainer.childCount > 0 && sig == lastKeysLayoutSignature) {
+            return
+        }
+        lastKeysLayoutSignature = sig
         hideKeyPreview()
         keysContainer.removeAllViews()
         when (currentPage) {
@@ -3939,251 +3769,6 @@ class TafkeekInputMethodService : InputMethodService() {
         if (::settingsToggleBtn.isInitialized && ::contextBarContent.isInitialized) {
             updateTopBarAndSuggestions()
         }
-    }
-
-    private fun buildFlagsPickerGrid() {
-        val p = palette()
-        val totalHeight = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
-        val gridHeight = totalHeight - dp(prefs.keyboardSize.rowHeightDp)
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridHeight)
-        }
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-        }
-
-        val countries = CountryRepository.allCountries
-        val cols = 4
-        var idx = 0
-        while (idx < countries.size) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_RTL
-            }
-            for (c in 0 until cols) {
-                val entry = countries.getOrNull(idx + c)
-                if (entry != null) {
-                    val isSelected = flagSelectedCountries.any { it.iso3 == entry.iso3 }
-                    val tile = TextView(this).apply {
-                        text = "${entry.flag}\n${entry.nameAr}"
-                        gravity = Gravity.CENTER
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                        setTextColor(Color.WHITE)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                        background = keyDrawable(
-                            if (isSelected) "#0F766E" else p.keyBg,
-                            cornerDp = 8,
-                            strokeHex = if (isSelected) "#2DD4BF" else (p.keyStroke ?: "#383A3E")
-                        )
-                        setPadding(dp(3), dp(6), dp(3), dp(6))
-                        setOnClickListener {
-                            vibrateKey()
-                            selectFlagCountry(entry)
-                            rebuildKeys()
-                        }
-                    }
-                    row.addView(
-                        tile,
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            setMargins(dp(2), dp(2), dp(2), dp(2))
-                        }
-                    )
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                }
-            }
-            list.addView(row)
-            idx += cols
-        }
-        scroll.addView(list)
-        keysContainer.addView(scroll)
-
-        // Bottom control row inside FLAGS picker
-        val bottomRow = createRowLayout(prefs.keyboardSize.rowHeightDp)
-        bottomRow.addView(
-            createSpecialKey("١٢٣", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                currentPage = LayoutPage.NUMBERS
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.1f)
-        )
-        bottomRow.addView(
-            createSpecialKey("⌨️ بحث", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                isFlagsTextSearchOpen = true
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.5f)
-        )
-        bottomRow.addView(
-            createSpecialKey("📋 حل الحافظة", "#0F766E", cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = "#FFFFFF") {
-                vibrateKey()
-                refreshFlagsFromClipboard()
-                val res = clipboardFlagsSolution
-                if (res != null && res.countries.isNotEmpty()) {
-                    withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
-                    lastFlagsUndo = res.formattedText
-                    statusMessage = "🏳️ ${res.formattedText}"
-                } else {
-                    statusMessage = "انسخ علمين مثل 🇹🇲🇧🇲 أو 🇪🇬🇱🇧 أولاً"
-                }
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(2.3f)
-        )
-        bottomRow.addView(
-            createSpecialKey("مسح", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                flagSelectedCountries.clear()
-                statusMessage = ""
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.1f)
-        )
-        bottomRow.addView(createBackspaceKey(p.fnKeyBg), weightedParams(1.2f))
-        keysContainer.addView(bottomRow)
-    }
-
-    private fun buildEmojisPickerGrid() {
-        val p = palette()
-        val totalHeight = dp((prefs.keyboardSize.rowHeightDp * 4) + 18)
-        val catBarHeight = dp(34)
-        val gridHeight = totalHeight - dp(prefs.keyboardSize.rowHeightDp) - catBarHeight
-
-        // Category tabs strip
-        val catScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, catBarHeight)
-        }
-        val catRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-        }
-        for (cat in EmojiCategory.values()) {
-            val active = currentEmojiCategory == cat
-            val bg = if (active) "#BE185D" else p.fnKeyBg
-            catRow.addView(createActionChip("${cat.icon} ${cat.labelAr}", bg) {
-                vibrateKey()
-                currentEmojiCategory = cat
-                rebuildKeys()
-            })
-        }
-        catScroll.addView(catRow)
-        keysContainer.addView(catScroll)
-
-        // Scrollable 6-column grid of all emojis in the selected category
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridHeight)
-        }
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-        }
-
-        val items = EmojiRepository.emojisForCategory(currentEmojiCategory)
-        val cols = 6
-        var idx = 0
-        while (idx < items.size) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_RTL
-            }
-            for (c in 0 until cols) {
-                val entry = items.getOrNull(idx + c)
-                if (entry != null) {
-                    val isSelected = emojiSelectedEntries.any { it.emoji == entry.emoji }
-                    val tile = TextView(this).apply {
-                        text = entry.emoji
-                        gravity = Gravity.CENTER
-                        setTextColor(Color.WHITE)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-                        background = keyDrawable(
-                            if (isSelected) "#BE185D" else p.keyBg,
-                            cornerDp = 8,
-                            strokeHex = if (isSelected) "#F472B6" else (p.keyStroke ?: "#383A3E")
-                        )
-                        setPadding(dp(2), dp(6), dp(2), dp(6))
-                        setOnClickListener {
-                            vibrateKey()
-                            selectEmojiEntry(entry)
-                            rebuildKeys()
-                        }
-                    }
-                    row.addView(
-                        tile,
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            setMargins(dp(2), dp(2), dp(2), dp(2))
-                        }
-                    )
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                }
-            }
-            list.addView(row)
-            idx += cols
-        }
-        scroll.addView(list)
-        keysContainer.addView(scroll)
-
-        // Bottom control row inside EMOJIS picker
-        val bottomRow = createRowLayout(prefs.keyboardSize.rowHeightDp)
-        bottomRow.addView(
-            createSpecialKey("١٢٣", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                currentPage = LayoutPage.NUMBERS
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.1f)
-        )
-        bottomRow.addView(
-            createSpecialKey("⌨️ بحث", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                isEmojisTextSearchOpen = true
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.5f)
-        )
-        bottomRow.addView(
-            createSpecialKey("📋 حل الحافظة", "#BE185D", cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = "#FFFFFF") {
-                vibrateKey()
-                refreshEmojisFromClipboard()
-                val res = clipboardEmojisSolution
-                if (res != null && res.entries.isNotEmpty()) {
-                    withInternalEdit { currentInputConnection?.commitText(res.formattedText, 1) }
-                    lastEmojisUndo = res.formattedText
-                    statusMessage = "😀 ${res.formattedText}"
-                } else {
-                    statusMessage = "انسخ إيموجيين مثل ❤️🔥 أو 🍎🚗 أولاً"
-                }
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(2.3f)
-        )
-        bottomRow.addView(
-            createSpecialKey("مسح", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 13f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                emojiSelectedEntries.clear()
-                statusMessage = ""
-                rebuildKeys()
-                updateTopBarAndSuggestions()
-            },
-            weightedParams(1.1f)
-        )
-        bottomRow.addView(createBackspaceKey(p.fnKeyBg), weightedParams(1.2f))
-        keysContainer.addView(bottomRow)
     }
 
     private fun addNumberRow() {
@@ -4277,15 +3862,18 @@ class TafkeekInputMethodService : InputMethodService() {
         val p = palette()
 
         if (isNeon) {
-            val symBtn = createSpecialKey("@؟!", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val symBtn = createSpecialKey("@؟!", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 13.5f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.SYMBOLS
                 rebuildKeys()
             }
-            val numBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val numBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.NUMBERS
                 rebuildKeys()
+            }
+            val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                toggleEmojiPicker()
             }
             val commaBtn = createLetterWithHintKey("،", "-", listOf("-", "؛", "؟", "!"), bgHex = p.fnKeyBg)
             val spaceBtn = createSpecialKey("🎤  ع", p.keyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
@@ -4302,20 +3890,24 @@ class TafkeekInputMethodService : InputMethodService() {
             val dotBtn = createLetterWithHintKey(".", "؟!", listOf("؟", "!", ":", "ً", "ٌ", "ّ"), bgHex = p.fnKeyBg)
             val enterBtn = createEnterPillKey()
 
-            row.addView(symBtn, weightedParams(1.35f))
-            row.addView(numBtn, weightedParams(1.25f))
-            row.addView(commaBtn, weightedParams(0.95f))
-            row.addView(spaceBtn, weightedParams(3.85f))
-            row.addView(dotBtn, weightedParams(0.95f))
-            row.addView(enterBtn, weightedParams(1.45f))
+            row.addView(symBtn, weightedParams(1.2f))
+            row.addView(numBtn, weightedParams(1.15f))
+            row.addView(emojiBtn, weightedParams(0.9f))
+            row.addView(commaBtn, weightedParams(0.85f))
+            row.addView(spaceBtn, weightedParams(3.45f))
+            row.addView(dotBtn, weightedParams(0.85f))
+            row.addView(enterBtn, weightedParams(1.4f))
         } else {
-            val numBtn = createSpecialKey("؟٣٢١", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val numBtn = createSpecialKey("؟٣٢١", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14.5f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.NUMBERS
                 rebuildKeys()
             }
+            val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+                toggleEmojiPicker()
+            }
             val commaBtn = createCharKey("،", listOf("؛", "؟", "!"), bgHex = p.fnKeyBg)
-            val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 18f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 toggleKeyboardLanguage()
             }
@@ -4327,12 +3919,13 @@ class TafkeekInputMethodService : InputMethodService() {
             val dotBtn = createCharKey(".", listOf("ً", "ٌ", "ٍ", "ّ", ":", "؟"), bgHex = p.fnKeyBg)
             val enterBtn = createEnterPillKey()
 
-            row.addView(numBtn, weightedParams(1.45f))
-            row.addView(commaBtn, weightedParams(0.95f))
-            row.addView(langBtn, weightedParams(1.05f))
-            row.addView(spaceBtn, weightedParams(4.3f))
-            row.addView(dotBtn, weightedParams(0.95f))
-            row.addView(enterBtn, weightedParams(1.5f))
+            row.addView(numBtn, weightedParams(1.35f))
+            row.addView(emojiBtn, weightedParams(0.95f))
+            row.addView(commaBtn, weightedParams(0.85f))
+            row.addView(langBtn, weightedParams(0.95f))
+            row.addView(spaceBtn, weightedParams(3.75f))
+            row.addView(dotBtn, weightedParams(0.85f))
+            row.addView(enterBtn, weightedParams(1.4f))
         }
         keysContainer.addView(row)
     }
@@ -4523,8 +4116,11 @@ class TafkeekInputMethodService : InputMethodService() {
             currentPage = LayoutPage.NUMBERS
             rebuildKeys()
         }
+        val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            toggleEmojiPicker()
+        }
         val commaBtn = createCharKey(",", null, bgHex = p.fnKeyBg)
-        val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 18f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+        val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
             vibrateKey()
             toggleKeyboardLanguage()
         }
@@ -4536,12 +4132,13 @@ class TafkeekInputMethodService : InputMethodService() {
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
 
-        bottomRow.addView(numBtn, weightedParams(1.45f))
-        bottomRow.addView(commaBtn, weightedParams(0.95f))
-        bottomRow.addView(langBtn, weightedParams(1.05f))
-        bottomRow.addView(spaceBtn, weightedParams(4.3f))
-        bottomRow.addView(dotBtn, weightedParams(0.95f))
-        bottomRow.addView(enterBtn, weightedParams(1.5f))
+        bottomRow.addView(numBtn, weightedParams(1.35f))
+        bottomRow.addView(emojiBtn, weightedParams(0.95f))
+        bottomRow.addView(commaBtn, weightedParams(0.85f))
+        bottomRow.addView(langBtn, weightedParams(0.95f))
+        bottomRow.addView(spaceBtn, weightedParams(3.75f))
+        bottomRow.addView(dotBtn, weightedParams(0.85f))
+        bottomRow.addView(enterBtn, weightedParams(1.4f))
         keysContainer.addView(bottomRow)
     }
 
@@ -4571,6 +4168,9 @@ class TafkeekInputMethodService : InputMethodService() {
             currentPage = LayoutPage.NUMBERS
             rebuildKeys()
         }
+        val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            toggleEmojiPicker()
+        }
         val spaceBtn = createSpecialKey("مسافة", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
             handleSpaceKey()
         }.apply {
@@ -4579,11 +4179,12 @@ class TafkeekInputMethodService : InputMethodService() {
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
 
-        bottomRow.addView(lettersBtn, weightedParams(1.4f))
-        bottomRow.addView(numPadBtn, weightedParams(1.2f))
-        bottomRow.addView(spaceBtn, weightedParams(4.4f))
-        bottomRow.addView(dotBtn, weightedParams(1.0f))
-        bottomRow.addView(enterBtn, weightedParams(1.5f))
+        bottomRow.addView(lettersBtn, weightedParams(1.35f))
+        bottomRow.addView(numPadBtn, weightedParams(1.1f))
+        bottomRow.addView(emojiBtn, weightedParams(0.95f))
+        bottomRow.addView(spaceBtn, weightedParams(3.85f))
+        bottomRow.addView(dotBtn, weightedParams(0.9f))
+        bottomRow.addView(enterBtn, weightedParams(1.45f))
         keysContainer.addView(bottomRow)
     }
 
@@ -4725,10 +4326,17 @@ class TafkeekInputMethodService : InputMethodService() {
         lbl.text = label
         lbl.setTextColor(Color.parseColor(p.popupTextColor))
         lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, (prefs.keyboardSize.keyTextSp + 4f).coerceAtLeast(24f))
-        lbl.background = GradientDrawable().apply {
+        val previewBg = keyPreviewDrawable ?: GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor(p.popupBg))
-            p.keyStroke?.let { setStroke(dp(1), Color.parseColor(it)) }
+        }.also {
+            keyPreviewDrawable = it
+            lbl.background = it
+        }
+        previewBg.setColor(Color.parseColor(p.popupBg))
+        if (p.keyStroke != null) {
+            previewBg.setStroke(dp(1), Color.parseColor(p.keyStroke))
+        } else {
+            previewBg.setStroke(0, Color.TRANSPARENT)
         }
 
         val popup = keyPreviewPopup ?: PopupWindow(lbl, popupW, popupH, false).apply {
@@ -5117,11 +4725,12 @@ class TafkeekInputMethodService : InputMethodService() {
     }
 
     private fun panelLabel(text: String): TextView {
+        val p = palette()
         return TextView(this).apply {
             this.text = text
-            setTextColor(Color.parseColor("#9AA0A6"))
+            setTextColor(Color.parseColor(p.hintColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(4), dp(2), dp(4), dp(3))
+            setPadding(dp(4), dp(3), dp(4), dp(3))
         }
     }
 
@@ -5131,17 +4740,18 @@ class TafkeekInputMethodService : InputMethodService() {
         activeBg: String,
         onClick: () -> Unit
     ): TextView {
+        val p = palette()
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            setTextColor(if (selected) Color.WHITE else Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor(if (selected) "#FFFFFF" else p.keyTextColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(5), dp(8), dp(5), dp(8))
             background = keyDrawable(
-                bgHex = if (selected) activeBg else "#242629",
+                bgHex = if (selected) activeBg else p.keyBg,
                 cornerDp = 10,
-                strokeHex = if (selected) "#FFFFFF" else "#383A3E"
+                strokeHex = if (selected) "#FFFFFF" else (p.keyStroke ?: "#383A3E")
             )
             setOnClickListener { onClick() }
         }
