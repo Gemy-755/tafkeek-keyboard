@@ -25,6 +25,12 @@ data class EmojiMatch(
     val score: Int
 )
 
+enum class EmojiFormatMode(val labelAr: String) {
+    SPLIT_AND_SOLID("1 مفكك و2 صريح"),
+    BOTH_SPLIT("الاتنين مفكك"),
+    BOTH_SOLID("الاتنين صريح")
+}
+
 data class EmojiFormatResult(
     val entries: List<EmojiEntry>,
     val formattedText: String
@@ -1562,12 +1568,15 @@ object EmojiRepository {
     }
 
     /**
-     * Formats 2+ emojis (or Arabic names) with the 1st emoji split (مفكك)
-     * and the 2nd+ emoji solid (صريح): e.g. ❤️🔥 -> "ق ل ب أ ح م ر نار" or 🍎🚗 -> "ت ف ا ح ة سيارة".
+     * Formats emojis (or country flags / Arabic names) according to [formatMode]:
+     * - [EmojiFormatMode.SPLIT_AND_SOLID]: 1st split (مفكك), 2nd+ solid (صريح)
+     * - [EmojiFormatMode.BOTH_SPLIT]: all split (مفكك)
+     * - [EmojiFormatMode.BOTH_SOLID]: all solid (صريح)
      */
     fun formatEmojisSplitAndSolid(
         input: String,
-        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE
+        wordSpacingMode: WordSpacingMode = WordSpacingMode.SINGLE_SPACE,
+        formatMode: EmojiFormatMode = EmojiFormatMode.SPLIT_AND_SOLID
     ): EmojiFormatResult? {
         val emojis = extractEmojis(input)
         val matched = if (emojis.isNotEmpty()) {
@@ -1595,12 +1604,22 @@ object EmojiRepository {
                 }
         }
         if (matched.isEmpty()) return null
-        val firstSplit = TextSplitter.splitText(matched.first().nameAr, wordSpacingMode)
-        if (matched.size == 1) {
-            return EmojiFormatResult(matched, firstSplit)
-        }
         val sep = if (wordSpacingMode == WordSpacingMode.DOUBLE_SPACE) "  " else " "
-        val restSolid = matched.drop(1).joinToString(sep) { it.nameAr }
-        return EmojiFormatResult(matched, "$firstSplit$sep$restSolid")
+        val formatted = when (formatMode) {
+            EmojiFormatMode.BOTH_SPLIT ->
+                matched.joinToString(sep) { TextSplitter.splitText(it.nameAr, wordSpacingMode) }
+            EmojiFormatMode.BOTH_SOLID ->
+                matched.joinToString(sep) { it.nameAr }
+            EmojiFormatMode.SPLIT_AND_SOLID -> {
+                val firstSplit = TextSplitter.splitText(matched.first().nameAr, wordSpacingMode)
+                if (matched.size == 1) {
+                    firstSplit
+                } else {
+                    val restSolid = matched.drop(1).joinToString(sep) { it.nameAr }
+                    "$firstSplit$sep$restSolid"
+                }
+            }
+        }
+        return EmojiFormatResult(matched, formatted)
     }
 }

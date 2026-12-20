@@ -66,4 +66,28 @@ class EmojiRepositoryTest {
         assertEquals("ت ف ا ح ة مصر", EmojiRepository.formatEmojisSplitAndSolid("🍎🇪🇬")?.formattedText)
         assertEquals("م ص ر لبنان", EmojiRepository.formatEmojisSplitAndSolid("مصر لبنان")?.formattedText)
     }
+
+    @Test
+    fun supportsBothSplitBothSolidAndSplitPlusSolidModes() {
+        assertEquals(
+            "ت ف ا ح ة سيارة",
+            EmojiRepository.formatEmojisSplitAndSolid("🍎🚗", formatMode = EmojiFormatMode.SPLIT_AND_SOLID)?.formattedText
+        )
+        assertEquals(
+            "ت ف ا ح ة س ي ا ر ة",
+            EmojiRepository.formatEmojisSplitAndSolid("🍎🚗", formatMode = EmojiFormatMode.BOTH_SPLIT)?.formattedText
+        )
+        assertEquals(
+            "تفاحة سيارة",
+            EmojiRepository.formatEmojisSplitAndSolid("🍎🚗", formatMode = EmojiFormatMode.BOTH_SOLID)?.formattedText
+        )
+        assertEquals(
+            "م ص ر  ل ب ن ا ن",
+            EmojiRepository.formatEmojisSplitAndSolid("🇪🇬🇱🇧", WordSpacingMode.DOUBLE_SPACE, EmojiFormatMode.BOTH_SPLIT)?.formattedText
+        )
+        assertEquals(
+            "مصر  لبنان",
+            EmojiRepository.formatEmojisSplitAndSolid("🇪🇬🇱🇧", WordSpacingMode.DOUBLE_SPACE, EmojiFormatMode.BOTH_SOLID)?.formattedText
+        )
+    }
 }

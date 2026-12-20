@@ -42,6 +42,7 @@ import com.tafkeek.keyboard.core.CountryMatch
 import com.tafkeek.keyboard.core.CountryRepository
 import com.tafkeek.keyboard.core.EmojiCategory
 import com.tafkeek.keyboard.core.EmojiEntry
+import com.tafkeek.keyboard.core.EmojiFormatMode
 import com.tafkeek.keyboard.core.EmojiFormatResult
 import com.tafkeek.keyboard.core.EmojiRepository
 import com.tafkeek.keyboard.core.GameCategory
@@ -967,7 +968,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 )
             }
 
-            val emojiRes = EmojiRepository.formatEmojisSplitAndSolid(clipItem, prefs.wordSpacingMode)
+            val emojiRes = EmojiRepository.formatEmojisSplitAndSolid(clipItem, prefs.wordSpacingMode, prefs.emojiFormatMode)
             if (emojiRes != null && EmojiRepository.extractEmojis(clipItem).size >= 2) {
                 row.addView(
                     panelChoiceButton("😀", true, "#BE185D") {
@@ -1346,6 +1347,23 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
                 settingsPanelContainer.addView(wcRow, panelRowParams())
             }
+            KeyboardMode.EMOJIS -> {
+                settingsPanelContainer.addView(panelLabel("نمط إخراج الإيموجي والأعلام:"))
+                val emRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (fm in EmojiFormatMode.values()) {
+                    emRow.addView(
+                        panelChoiceButton(fm.labelAr, prefs.emojiFormatMode == fm, "#BE185D") {
+                            vibrateKey()
+                            prefs.emojiFormatMode = fm
+                            refreshEmojisFromClipboard()
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        },
+                        equalWeightParams()
+                    )
+                }
+                settingsPanelContainer.addView(emRow, panelRowParams())
+            }
             KeyboardMode.CAPITALS -> {
                 settingsPanelContainer.addView(panelLabel("إعدادات العواصم:"))
                 val capRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1643,7 +1661,7 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             KeyboardMode.FLAGS,
             KeyboardMode.EMOJIS -> {
-                val res = EmojiRepository.formatEmojisSplitAndSolid(spoken, prefs.wordSpacingMode)
+                val res = EmojiRepository.formatEmojisSplitAndSolid(spoken, prefs.wordSpacingMode, prefs.emojiFormatMode)
                 if (res != null) {
                     ic.finishComposingText()
                     ic.commitText(res.formattedText, 1)
@@ -2738,7 +2756,7 @@ class TafkeekInputMethodService : InputMethodService() {
         if (clipText.isEmpty()) return
         val emojis = EmojiRepository.extractEmojis(clipText)
         clipboardEmojisSolution = if (emojis.isNotEmpty()) {
-            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode)
+            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode, prefs.emojiFormatMode)
         } else {
             null
         }
@@ -2750,7 +2768,7 @@ class TafkeekInputMethodService : InputMethodService() {
     private fun solveEmojisFromClipboardNow() {
         val clipText = getLatestClipboardText(forceRefresh = true)
         val res = if (clipText.isNotEmpty()) {
-            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode)
+            EmojiRepository.formatEmojisSplitAndSolid(clipText, prefs.wordSpacingMode, prefs.emojiFormatMode)
         } else {
             null
         }
@@ -3333,7 +3351,7 @@ class TafkeekInputMethodService : InputMethodService() {
                 val trailingSpanLen = EmojiRepository.trailingEmojisLength(before)
                 val trailingText = if (trailingSpanLen > 0) before.takeLast(trailingSpanLen) else ""
                 val inlineEmojis = if (trailingText.isNotEmpty()) EmojiRepository.extractEmojis(trailingText) else emptyList()
-                val inlineRes = if (inlineEmojis.isNotEmpty()) EmojiRepository.formatEmojisSplitAndSolid(trailingText, prefs.wordSpacingMode) else null
+                val inlineRes = if (inlineEmojis.isNotEmpty()) EmojiRepository.formatEmojisSplitAndSolid(trailingText, prefs.wordSpacingMode, prefs.emojiFormatMode) else null
                 if (inlineRes != null && inlineRes.entries.isNotEmpty()) {
                     val iconSeq = inlineEmojis.joinToString("")
                     contextBarContent.addView(createActionChip("😀 حوّل لـ ${inlineRes.formattedText}", "#BE185D") {
@@ -3361,6 +3379,17 @@ class TafkeekInputMethodService : InputMethodService() {
                     vibrateKey()
                     solveEmojisFromClipboardNow()
                 })
+
+                for (fm in EmojiFormatMode.values()) {
+                    val active = prefs.emojiFormatMode == fm
+                    contextBarContent.addView(createActionChip(fm.labelAr, if (active) "#BE185D" else "#2A2C30") {
+                        vibrateKey()
+                        prefs.emojiFormatMode = fm
+                        refreshEmojisFromClipboard()
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                }
 
                 val undoTxt = lastEmojisUndo
                 if (undoTxt != null) {
