@@ -203,4 +203,22 @@ object TextSplitter {
             keyText
         }
     }
+
+    /**
+     * Repeats a single [word] [repeatCount] times separated by single spaces.
+     * e.g. repeatWord("مصر", 2) -> "مصر مصر", repeatWord("مصر", 3) -> "مصر مصر مصر".
+     */
+    fun repeatWord(word: String, repeatCount: Int): String {
+        if (word.isEmpty() || repeatCount <= 1) return word
+        return List(repeatCount) { word }.joinToString(" ")
+    }
+
+    /**
+     * Repeats each whitespace-separated word in [text] [repeatCount] times separated by spaces.
+     */
+    fun repeatEachWord(text: String, repeatCount: Int): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || repeatCount <= 1) return text
+        return trimmed.split(Regex("\\s+")).joinToString(" ") { repeatWord(it, repeatCount) }
+    }
 }

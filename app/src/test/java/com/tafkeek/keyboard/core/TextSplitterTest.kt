@@ -150,4 +150,15 @@ class TextSplitterTest {
             TextSplitter.splitText("مصر\nتونس", WordSpacingMode.SINGLE_SPACE, SplitPatternMode.SOLID_AND_SPLIT)
         )
     }
+
+    @Test
+    fun repeatsWordsWithSpacesForDoubleTripleAndQuad() {
+        assertEquals("م م", TextSplitter.repeatWord("م", 2))
+        assertEquals("مص مص", TextSplitter.repeatWord("مص", 2))
+        assertEquals("مصر مصر", TextSplitter.repeatWord("مصر", 2))
+        assertEquals("مصر مصر مصر", TextSplitter.repeatWord("مصر", 3))
+        assertEquals("مصر مصر مصر مصر", TextSplitter.repeatWord("مصر", 4))
+        assertEquals("مصر", TextSplitter.repeatWord("مصر", 1))
+        assertEquals("مصر مصر حلوة حلوة", TextSplitter.repeatEachWord("مصر حلوة", 2))
+    }
 }

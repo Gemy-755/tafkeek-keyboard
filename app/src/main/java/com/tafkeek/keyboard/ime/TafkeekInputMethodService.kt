@@ -137,6 +137,8 @@ class TafkeekInputMethodService : InputMethodService() {
     private var splitCompletedWordCount: Int = 0
     private val splitMirrorRawBuffer = StringBuilder()
     private var lastSplitMirrorFormatted: String = ""
+    private val normalRepeatRawBuffer = StringBuilder()
+    private var lastNormalRepeatFormatted: String = ""
     private var clipboardAutoSolutions: List<UnscrambleSolution> = emptyList()
     private var lastAutoSolvedClipboardText: String? = null
     private var clipboardEmojisSolution: EmojiFormatResult? = null
@@ -497,6 +499,8 @@ class TafkeekInputMethodService : InputMethodService() {
         splitCompletedWordCount = 0
         splitMirrorRawBuffer.clear()
         lastSplitMirrorFormatted = ""
+        normalRepeatRawBuffer.clear()
+        lastNormalRepeatFormatted = ""
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
@@ -1035,6 +1039,8 @@ class TafkeekInputMethodService : InputMethodService() {
         questionBuffer.clear()
         numberRawBuffer.clear()
         lastFormattedNumber = ""
+        normalRepeatRawBuffer.clear()
+        lastNormalRepeatFormatted = ""
         lastCapitalUndo = null
         lastAutoCorrectUndo = null
         lastCalcUndo = null
@@ -1385,6 +1391,25 @@ class TafkeekInputMethodService : InputMethodService() {
                 )
                 settingsPanelContainer.addView(capRow, panelRowParams())
             }
+            KeyboardMode.NORMAL -> {
+                settingsPanelContainer.addView(panelLabel("🔁 تدبيل الكلمة في الوضع العادي:"))
+                val repRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for ((cnt, lbl) in listOf(1 to "عادي", 2 to "×2", 3 to "×3", 4 to "×4")) {
+                    repRow.addView(
+                        panelChoiceButton(lbl, prefs.normalWordRepeatCount == cnt, "#2563EB") {
+                            vibrateKey()
+                            prefs.normalWordRepeatCount = cnt
+                            normalRepeatRawBuffer.clear()
+                            lastNormalRepeatFormatted = ""
+                            normalComposingBuffer.clear()
+                            rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        },
+                        equalWeightParams()
+                    )
+                }
+                settingsPanelContainer.addView(repRow, panelRowParams())
+            }
             else -> Unit
         }
 
@@ -1707,10 +1732,15 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.CALCULATOR,
             KeyboardMode.NORMAL -> {
                 val processed = if (prefs.autoCorrectEnabled) AutoCorrector.autoCorrectSentence(spoken) else spoken
+                val finalOut = if (prefs.mode == KeyboardMode.NORMAL && prefs.normalWordRepeatCount > 1) {
+                    TextSplitter.repeatEachWord(processed, prefs.normalWordRepeatCount)
+                } else {
+                    processed
+                }
                 val beforeChar = ic.getTextBeforeCursor(1, 0)?.firstOrNull()
                 val prefix = if (beforeChar != null && !beforeChar.isWhitespace()) " " else ""
-                ic.commitText(prefix + processed, 1)
-                statusMessage = "✅ $processed"
+                ic.commitText(prefix + finalOut, 1)
+                statusMessage = "✅ $finalOut"
             }
         }
         updateTopBarAndSuggestions()
@@ -1739,6 +1769,8 @@ class TafkeekInputMethodService : InputMethodService() {
         lastFormattedNumber = ""
         splitMirrorRawBuffer.clear()
         lastSplitMirrorFormatted = ""
+        normalRepeatRawBuffer.clear()
+        lastNormalRepeatFormatted = ""
     }
 
     private fun verifyNumberBufferAtCursor(ic: InputConnection): Boolean {
@@ -1924,6 +1956,49 @@ class TafkeekInputMethodService : InputMethodService() {
             splitMirrorRawBuffer.clear()
         }
         updateTopBarAndSuggestions()
+        return true
+    }
+
+    private fun verifyNormalRepeatAtCursor(ic: InputConnection): Boolean {
+        if (normalRepeatRawBuffer.isEmpty() || lastNormalRepeatFormatted.isEmpty()) {
+            normalRepeatRawBuffer.clear()
+            lastNormalRepeatFormatted = ""
+            return false
+        }
+        val before = ic.getTextBeforeCursor(lastNormalRepeatFormatted.length, 0)?.toString().orEmpty()
+        if (before != lastNormalRepeatFormatted) {
+            normalRepeatRawBuffer.clear()
+            lastNormalRepeatFormatted = ""
+            return false
+        }
+        return true
+    }
+
+    private fun handleLiveNormalRepeatBackspace(ic: InputConnection): Boolean {
+        if (prefs.mode != KeyboardMode.NORMAL || prefs.normalWordRepeatCount <= 1) {
+            return false
+        }
+        if (!verifyNormalRepeatAtCursor(ic)) return false
+
+        normalRepeatRawBuffer.deleteCharAt(normalRepeatRawBuffer.length - 1)
+        val prevLen = lastNormalRepeatFormatted.length
+        val nextFormatted = if (normalRepeatRawBuffer.isEmpty()) {
+            ""
+        } else {
+            TextSplitter.repeatWord(normalRepeatRawBuffer.toString(), prefs.normalWordRepeatCount)
+        }
+        withInternalEdit {
+            ic.beginBatchEdit()
+            try {
+                ic.deleteSurroundingText(prevLen, 0)
+                if (nextFormatted.isNotEmpty()) {
+                    ic.commitText(nextFormatted, 1)
+                }
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
+        lastNormalRepeatFormatted = nextFormatted
         return true
     }
 
@@ -2160,8 +2235,37 @@ class TafkeekInputMethodService : InputMethodService() {
                 scheduleTopBarUpdate(35L)
             }
             KeyboardMode.NORMAL -> {
-                verifyComposingBufferAtCursor(ic, normalComposingBuffer)
+                val repeatCount = prefs.normalWordRepeatCount
                 val isWordChar = text.all { it.isLetter() || it == '\'' }
+                if (repeatCount > 1) {
+                    normalComposingBuffer.clear()
+                    if (isWordChar) {
+                        verifyNormalRepeatAtCursor(ic)
+                        lastAutoCorrectUndo = null
+                        lastCalcUndo = null
+                        normalRepeatRawBuffer.append(text)
+                        val nextFormatted = TextSplitter.repeatWord(normalRepeatRawBuffer.toString(), repeatCount)
+                        withInternalEdit {
+                            ic.beginBatchEdit()
+                            try {
+                                if (lastNormalRepeatFormatted.isNotEmpty()) {
+                                    ic.deleteSurroundingText(lastNormalRepeatFormatted.length, 0)
+                                }
+                                ic.commitText(nextFormatted, 1)
+                            } finally {
+                                ic.endBatchEdit()
+                            }
+                        }
+                        lastNormalRepeatFormatted = nextFormatted
+                        statusMessage = ""
+                    } else {
+                        normalRepeatRawBuffer.clear()
+                        lastNormalRepeatFormatted = ""
+                        withInternalEdit { ic.commitText(text, 1) }
+                    }
+                    return
+                }
+                verifyComposingBufferAtCursor(ic, normalComposingBuffer)
                 if (isWordChar) {
                     lastAutoCorrectUndo = null
                     lastCalcUndo = null
@@ -2404,8 +2508,15 @@ class TafkeekInputMethodService : InputMethodService() {
                 }
             }
             KeyboardMode.NORMAL -> {
-                commitNormalBufferWithAutoCorrect(trailingText = " ")
-                updateTopBarAndSuggestions()
+                if (prefs.normalWordRepeatCount > 1) {
+                    normalRepeatRawBuffer.clear()
+                    lastNormalRepeatFormatted = ""
+                    normalComposingBuffer.clear()
+                    withInternalEdit { ic.commitText(" ", 1) }
+                } else {
+                    commitNormalBufferWithAutoCorrect(trailingText = " ")
+                    updateTopBarAndSuggestions()
+                }
             }
         }
     }
@@ -2437,6 +2548,10 @@ class TafkeekInputMethodService : InputMethodService() {
         lastFormattedNumber = ""
 
         if (handleLiveSplitMirrorBackspace(ic)) {
+            return
+        }
+
+        if (handleLiveNormalRepeatBackspace(ic)) {
             return
         }
 
@@ -2622,9 +2737,13 @@ class TafkeekInputMethodService : InputMethodService() {
             }
         }
 
-        if (prefs.mode == KeyboardMode.NORMAL && normalComposingBuffer.isNotEmpty()) {
-            commitNormalBufferWithAutoCorrect(trailingText = "")
-            updateTopBarAndSuggestions()
+        if (prefs.mode == KeyboardMode.NORMAL) {
+            normalRepeatRawBuffer.clear()
+            lastNormalRepeatFormatted = ""
+            if (normalComposingBuffer.isNotEmpty()) {
+                commitNormalBufferWithAutoCorrect(trailingText = "")
+                updateTopBarAndSuggestions()
+            }
         }
 
         val info = currentInputEditorInfo
@@ -2978,6 +3097,7 @@ class TafkeekInputMethodService : InputMethodService() {
             null
         }
         val useThreeSlotStrip = mode == KeyboardMode.NORMAL &&
+            prefs.normalWordRepeatCount == 1 &&
             currentPage != LayoutPage.NUMBERS &&
             liveMath == null &&
             statusMessage != "اضغط هنا لتفعيل إذن الميكروفون"
@@ -3609,6 +3729,21 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             KeyboardMode.CALCULATOR -> Unit
             KeyboardMode.NORMAL -> {
+                if (prefs.normalWordRepeatCount > 1) {
+                    for ((cnt, lbl) in listOf(1 to "عادي", 2 to "×2", 3 to "×3", 4 to "×4")) {
+                        val active = prefs.normalWordRepeatCount == cnt
+                        contextBarContent.addView(createActionChip(lbl, if (active) "#2563EB" else "#2A2C30") {
+                            vibrateKey()
+                            prefs.normalWordRepeatCount = cnt
+                            normalRepeatRawBuffer.clear()
+                            lastNormalRepeatFormatted = ""
+                            normalComposingBuffer.clear()
+                            if (isSettingsPanelOpen) rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        })
+                    }
+                    return
+                }
                 val typingWord = normalComposingBuffer.toString()
                 if (typingWord.isNotEmpty()) {
                     val res = AutoCorrector.suggest(typingWord)
@@ -3764,6 +3899,27 @@ class TafkeekInputMethodService : InputMethodService() {
         contextBarContent.addView(makeSlotView(centerSlot, isCenterStrong = true), slotParams())
         contextBarContent.addView(makeVerticalDivider(), divParams())
         contextBarContent.addView(makeSlotView(leftSlot, isCenterStrong = false), slotParams())
+        contextBarContent.addView(makeVerticalDivider(), divParams())
+        contextBarContent.addView(
+            TextView(this).apply {
+                text = "🔁"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                val rippleColor = ColorStateList.valueOf(Color.parseColor("#30FFFFFF"))
+                background = RippleDrawable(rippleColor, null, null)
+                setOnClickListener {
+                    vibrateKey()
+                    commitPendingBuffersRaw()
+                    prefs.normalWordRepeatCount = 2
+                    normalRepeatRawBuffer.clear()
+                    lastNormalRepeatFormatted = ""
+                    normalComposingBuffer.clear()
+                    if (isSettingsPanelOpen) rebuildSettingsPanel()
+                    updateTopBarAndSuggestions()
+                }
+            },
+            LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.MATCH_PARENT)
+        )
     }
 
     private fun openAppForMicPermission() {

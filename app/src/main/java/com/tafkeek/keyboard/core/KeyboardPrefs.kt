@@ -255,6 +255,12 @@ class KeyboardPrefs(context: Context) {
             prefs.edit().putString(KEY_EMOJI_FORMAT_MODE, value.name).apply()
         }
 
+    var normalWordRepeatCount: Int
+        get() = prefs.getInt(KEY_NORMAL_WORD_REPEAT_COUNT, 1).coerceIn(1, 10)
+        set(value) {
+            prefs.edit().putInt(KEY_NORMAL_WORD_REPEAT_COUNT, value.coerceIn(1, 10)).apply()
+        }
+
     var gameSeparator: String
         get() = prefs.getString(KEY_GAME_SEPARATOR, " ") ?: " "
         set(value) {
@@ -349,6 +355,7 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_NUMBER_REPEAT_COUNT = "number_repeat_count"
         private const val KEY_WORD_GAME_AUTO_INSERT = "word_game_auto_insert"
         private const val KEY_EMOJI_FORMAT_MODE = "emoji_format_mode"
+        private const val KEY_NORMAL_WORD_REPEAT_COUNT = "normal_word_repeat_count"
         private const val KEY_QUESTION_ANSWER_SPLIT = "question_answer_split"
         private const val KEY_GAME_COUNT_PREFIX = "game_count_"
         private const val KEY_GAME_SPLIT_PREFIX = "game_split_"
