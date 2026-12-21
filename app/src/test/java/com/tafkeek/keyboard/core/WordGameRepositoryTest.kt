@@ -63,4 +63,23 @@ class WordGameRepositoryTest {
         assertEquals("س ا م ي س ا ر ة", sol?.formattedText)
         assertTrue(sol!!.formattedText.contains("س ا م ي"))
     }
+
+    @Test
+    fun noCountryStartsWithAlDefiniteArticle() {
+        val allCountriesCfg = mapOf(GameCategory.COUNTRY to GameCategoryConfig(count = 6, split = false))
+        for (letter in WordGameRepository.allArabicLetters) {
+            val sol = WordGameRepository.solve(letter, allCountriesCfg)
+            assertNotNull("Missing country solution for $letter", sol)
+            val countries = sol!!.itemsByCategory[GameCategory.COUNTRY].orEmpty()
+            assertEquals("Letter $letter should have 6 countries", 6, countries.size)
+            for (country in countries) {
+                assertFalse(
+                    "Country '$country' for letter '$letter' must not start with ال",
+                    country.startsWith("ال")
+                )
+            }
+        }
+        val seen = WordGameRepository.solve('س', mapOf(GameCategory.COUNTRY to GameCategoryConfig(count = 1, split = false)))
+        assertEquals("سوريا", seen?.formattedText)
+    }
 }

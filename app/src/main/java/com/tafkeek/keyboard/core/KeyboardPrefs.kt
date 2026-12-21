@@ -235,6 +235,15 @@ class KeyboardPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_GAME_SPLIT_PREFIX + category.name, split).apply()
     }
 
+    fun resetGameCategories() {
+        val editor = prefs.edit()
+        for (cat in GameCategory.values()) {
+            editor.putInt(KEY_GAME_COUNT_PREFIX + cat.name, 0)
+            editor.putBoolean(KEY_GAME_SPLIT_PREFIX + cat.name, false)
+        }
+        editor.apply()
+    }
+
     fun getAllGameCategoryConfigs(): Map<GameCategory, GameCategoryConfig> {
         return GameCategory.values().associateWith { cat ->
             GameCategoryConfig(

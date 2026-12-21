@@ -521,6 +521,12 @@ class MainActivity : Activity() {
                 card.addView(row, marginParams(bottomDp = 6))
             }
 
+            card.addView(actionButton("🔄 تصفير كل الاختيارات", "#991B1B") {
+                prefs.resetGameCategories()
+                refreshSettingsChips()
+                updateGameQueryOutput(gameQueryInput.text?.toString().orEmpty())
+            })
+
             gameQueryInput = EditText(this).apply {
                 hint = "جرّب: م  أو  2 ولد مفكك وبنت و جماد مفكك م"
                 setHintTextColor(Color.parseColor("#64748B"))

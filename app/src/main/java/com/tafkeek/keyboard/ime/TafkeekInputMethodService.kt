@@ -1202,6 +1202,15 @@ class TafkeekInputMethodService : InputMethodService() {
                     },
                     equalWeightParams()
                 )
+                sepRow.addView(
+                    panelChoiceButton("🔄 تصفير", true, "#991B1B") {
+                        vibrateKey()
+                        prefs.resetGameCategories()
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
                 settingsPanelContainer.addView(sepRow, panelRowParams())
             }
             KeyboardMode.SPLIT -> {
