@@ -177,7 +177,6 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private lateinit var rootContainer: LinearLayout
     private lateinit var settingsToggleBtn: TextView
-    private lateinit var quickLangTopBtn: TextView
     private lateinit var voiceBtn: TextView
     private lateinit var contextScrollView: HorizontalScrollView
     private lateinit var contextBarContent: LinearLayout
@@ -354,17 +353,6 @@ class TafkeekInputMethodService : InputMethodService() {
             }
         }
 
-        quickLangTopBtn = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            setOnClickListener {
-                vibrateKey()
-                toggleKeyboardLanguage()
-            }
-        }
-
         contextScrollView = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isFillViewport = true
@@ -395,13 +383,7 @@ class TafkeekInputMethodService : InputMethodService() {
         topBar.addView(
             settingsToggleBtn,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
-                setMargins(dp(2), 0, dp(3), 0)
-            }
-        )
-        topBar.addView(
-            quickLangTopBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply {
-                setMargins(0, 0, dp(4), 0)
+                setMargins(dp(2), 0, dp(4), 0)
             }
         )
         topBar.addView(
@@ -627,7 +609,7 @@ class TafkeekInputMethodService : InputMethodService() {
 
     private fun toggleKeyboardLanguage() {
         commitPendingBuffersRaw()
-        if (currentPage == LayoutPage.ENGLISH) {
+        if (currentPage == LayoutPage.ENGLISH || (currentPage != LayoutPage.ARABIC && prefs.keyboardLanguage == "EN")) {
             prefs.keyboardLanguage = "AR"
             currentPage = LayoutPage.ARABIC
         } else {
@@ -1102,6 +1084,14 @@ class TafkeekInputMethodService : InputMethodService() {
                 setPadding(dp(2), dp(2), dp(4), dp(2))
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        headerRow.addView(
+            panelChoiceButton("😊", false, "#BE185D") {
+                toggleEmojiPicker()
+            }.apply { setPadding(dp(9), dp(6), dp(9), dp(6)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
         headerRow.addView(
             panelChoiceButton("📋 الحافظة", false, "#0284C7") {
@@ -3068,10 +3058,6 @@ class TafkeekInputMethodService : InputMethodService() {
             settingsToggleBtn.setTextColor(if (prefs.theme == KeyboardTheme.NEON_CYAN) Color.parseColor("#22D3EE") else Color.WHITE)
             settingsToggleBtn.background = keyDrawable(modeColor, cornerDp = 18, strokeHex = modeStroke)
 
-            quickLangTopBtn.text = if (currentPage == LayoutPage.ENGLISH) "ع" else "En"
-            quickLangTopBtn.setTextColor(Color.parseColor(p.fnTextColor))
-            quickLangTopBtn.background = keyDrawable(p.fnKeyBg, cornerDp = 18, strokeHex = p.keyStroke)
-
             if (voiceController.isListening) {
                 voiceBtn.text = "⏹"
                 voiceBtn.setTextColor(Color.WHITE)
@@ -4047,70 +4033,63 @@ class TafkeekInputMethodService : InputMethodService() {
         val p = palette()
 
         if (isNeon) {
-            val symBtn = createSpecialKey("@؟!", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 13.5f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val symBtn = createSpecialKey("@؟!", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.SYMBOLS
                 rebuildKeys()
             }
-            val numBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val numBtn = createSpecialKey("123", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.NUMBERS
                 rebuildKeys()
             }
-            val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                toggleEmojiPicker()
-            }
             val commaBtn = createLetterWithHintKey("،", "-", listOf("-", "؛", "؟", "!"), bgHex = p.fnKeyBg)
-            val spaceBtn = createSpecialKey("🎤  ع", p.keyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val spaceBtn = createSpecialKey("العربية", p.keyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 handleSpaceKey()
             }.apply {
                 attachSpacebarTouch(
                     this,
                     onLongPress = {
                         vibrateKey()
-                        voiceController.toggleListening(prefs.voiceLanguage)
+                        toggleKeyboardLanguage()
                     }
                 )
             }
             val dotBtn = createLetterWithHintKey(".", "؟!", listOf("؟", "!", ":", "ً", "ٌ", "ّ"), bgHex = p.fnKeyBg)
             val enterBtn = createEnterPillKey()
 
-            row.addView(symBtn, weightedParams(1.2f))
-            row.addView(numBtn, weightedParams(1.15f))
-            row.addView(emojiBtn, weightedParams(0.9f))
-            row.addView(commaBtn, weightedParams(0.85f))
-            row.addView(spaceBtn, weightedParams(3.45f))
-            row.addView(dotBtn, weightedParams(0.85f))
-            row.addView(enterBtn, weightedParams(1.4f))
+            row.addView(symBtn, weightedParams(1.35f))
+            row.addView(numBtn, weightedParams(1.25f))
+            row.addView(commaBtn, weightedParams(0.95f))
+            row.addView(spaceBtn, weightedParams(3.85f))
+            row.addView(dotBtn, weightedParams(0.95f))
+            row.addView(enterBtn, weightedParams(1.45f))
         } else {
-            val numBtn = createSpecialKey("؟٣٢١", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 14.5f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
+            val numBtn = createSpecialKey("؟٣٢١", p.fnKeyBg, cornerDp = p.pillCornerDp, textSizeSp = 15f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
                 vibrateKey()
                 currentPage = LayoutPage.NUMBERS
                 rebuildKeys()
             }
-            val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                toggleEmojiPicker()
-            }
             val commaBtn = createCharKey("،", listOf("؛", "؟", "!"), bgHex = p.fnKeyBg)
-            val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-                vibrateKey()
-                toggleKeyboardLanguage()
-            }
             val spaceBtn = createSpecialKey("العربية", p.keyBg, cornerDp = p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
                 handleSpaceKey()
             }.apply {
-                attachSpacebarTouch(this)
+                attachSpacebarTouch(
+                    this,
+                    onLongPress = {
+                        vibrateKey()
+                        toggleKeyboardLanguage()
+                    }
+                )
             }
             val dotBtn = createCharKey(".", listOf("ً", "ٌ", "ٍ", "ّ", ":", "؟"), bgHex = p.fnKeyBg)
             val enterBtn = createEnterPillKey()
 
-            row.addView(numBtn, weightedParams(1.35f))
-            row.addView(emojiBtn, weightedParams(0.95f))
-            row.addView(commaBtn, weightedParams(0.85f))
-            row.addView(langBtn, weightedParams(0.95f))
-            row.addView(spaceBtn, weightedParams(3.75f))
-            row.addView(dotBtn, weightedParams(0.85f))
-            row.addView(enterBtn, weightedParams(1.4f))
+            row.addView(numBtn, weightedParams(1.45f))
+            row.addView(commaBtn, weightedParams(0.95f))
+            row.addView(spaceBtn, weightedParams(5.35f))
+            row.addView(dotBtn, weightedParams(0.95f))
+            row.addView(enterBtn, weightedParams(1.5f))
         }
         keysContainer.addView(row)
     }
@@ -4301,29 +4280,26 @@ class TafkeekInputMethodService : InputMethodService() {
             currentPage = LayoutPage.NUMBERS
             rebuildKeys()
         }
-        val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-            toggleEmojiPicker()
-        }
         val commaBtn = createCharKey(",", null, bgHex = p.fnKeyBg)
-        val langBtn = createSpecialKey("🌐", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-            vibrateKey()
-            toggleKeyboardLanguage()
-        }
         val spaceBtn = createSpecialKey("English", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
             handleSpaceKey()
         }.apply {
-            attachSpacebarTouch(this)
+            attachSpacebarTouch(
+                this,
+                onLongPress = {
+                    vibrateKey()
+                    toggleKeyboardLanguage()
+                }
+            )
         }
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
 
-        bottomRow.addView(numBtn, weightedParams(1.35f))
-        bottomRow.addView(emojiBtn, weightedParams(0.95f))
-        bottomRow.addView(commaBtn, weightedParams(0.85f))
-        bottomRow.addView(langBtn, weightedParams(0.95f))
-        bottomRow.addView(spaceBtn, weightedParams(3.75f))
-        bottomRow.addView(dotBtn, weightedParams(0.85f))
-        bottomRow.addView(enterBtn, weightedParams(1.4f))
+        bottomRow.addView(numBtn, weightedParams(1.45f))
+        bottomRow.addView(commaBtn, weightedParams(0.95f))
+        bottomRow.addView(spaceBtn, weightedParams(5.35f))
+        bottomRow.addView(dotBtn, weightedParams(0.95f))
+        bottomRow.addView(enterBtn, weightedParams(1.5f))
         keysContainer.addView(bottomRow)
     }
 
@@ -4353,23 +4329,25 @@ class TafkeekInputMethodService : InputMethodService() {
             currentPage = LayoutPage.NUMBERS
             rebuildKeys()
         }
-        val emojiBtn = createSpecialKey("😊", p.fnKeyBg, cornerDp = p.keyCornerDp, textSizeSp = 17f, textColorHex = p.fnTextColor, strokeHex = p.keyStroke) {
-            toggleEmojiPicker()
-        }
         val spaceBtn = createSpecialKey("مسافة", p.keyBg, cornerDp = if (isNeon) p.pillCornerDp else p.keyCornerDp, textSizeSp = 15f, bold = false, textColorHex = p.keyTextColor, strokeHex = p.keyStroke) {
             handleSpaceKey()
         }.apply {
-            attachSpacebarTouch(this)
+            attachSpacebarTouch(
+                this,
+                onLongPress = {
+                    vibrateKey()
+                    toggleKeyboardLanguage()
+                }
+            )
         }
         val dotBtn = createCharKey(".", null, bgHex = p.fnKeyBg)
         val enterBtn = createEnterPillKey()
 
-        bottomRow.addView(lettersBtn, weightedParams(1.35f))
-        bottomRow.addView(numPadBtn, weightedParams(1.1f))
-        bottomRow.addView(emojiBtn, weightedParams(0.95f))
-        bottomRow.addView(spaceBtn, weightedParams(3.85f))
-        bottomRow.addView(dotBtn, weightedParams(0.9f))
-        bottomRow.addView(enterBtn, weightedParams(1.45f))
+        bottomRow.addView(lettersBtn, weightedParams(1.4f))
+        bottomRow.addView(numPadBtn, weightedParams(1.2f))
+        bottomRow.addView(spaceBtn, weightedParams(4.4f))
+        bottomRow.addView(dotBtn, weightedParams(1.0f))
+        bottomRow.addView(enterBtn, weightedParams(1.5f))
         keysContainer.addView(bottomRow)
     }
 
