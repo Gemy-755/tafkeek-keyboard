@@ -1202,7 +1202,20 @@ class TafkeekInputMethodService : InputMethodService() {
                     },
                     equalWeightParams()
                 )
-                sepRow.addView(
+                settingsPanelContainer.addView(sepRow, panelRowParams())
+
+                val gameActionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                gameActionRow.addView(
+                    panelChoiceButton("✍️ طلب حر", isGameCommandOpen, "#7C3AED") {
+                        vibrateKey()
+                        isGameCommandOpen = true
+                        isSettingsPanelOpen = false
+                        renderBodyVisibility()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+                gameActionRow.addView(
                     panelChoiceButton("🔄 تصفير", true, "#991B1B") {
                         vibrateKey()
                         prefs.resetGameCategories()
@@ -1211,7 +1224,7 @@ class TafkeekInputMethodService : InputMethodService() {
                     },
                     equalWeightParams()
                 )
-                settingsPanelContainer.addView(sepRow, panelRowParams())
+                settingsPanelContainer.addView(gameActionRow, panelRowParams())
             }
             KeyboardMode.SPLIT -> {
                 settingsPanelContainer.addView(panelLabel("نمط تفكيك العبارات:"))
@@ -1310,6 +1323,18 @@ class TafkeekInputMethodService : InputMethodService() {
                     },
                     equalWeightParams()
                 )
+                if (prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT) {
+                    splitExtraRow.addView(
+                        panelChoiceButton("🔄 عبارة جديدة", false, "#334155") {
+                            vibrateKey()
+                            resetSplitPhraseState(baselineFromCursor = true)
+                            isSettingsPanelOpen = false
+                            renderBodyVisibility()
+                            updateTopBarAndSuggestions()
+                        },
+                        equalWeightParams()
+                    )
+                }
                 settingsPanelContainer.addView(splitExtraRow, panelRowParams())
             }
             KeyboardMode.QUESTIONS -> {
@@ -1410,6 +1435,79 @@ class TafkeekInputMethodService : InputMethodService() {
                 settingsPanelContainer.addView(repRow, panelRowParams())
             }
             else -> Unit
+        }
+
+        // Section 2.5: Number Transform Modes (moved strictly inside ⚙️)
+        settingsPanelContainer.addView(panelLabel("🔢 أنماط الأرقام:"))
+        val numModesRow1 = listOf(
+            NumberTransformMode.NONE,
+            NumberTransformMode.REVERSE_ONLY,
+            NumberTransformMode.SOLID_PLUS_REVERSE,
+            NumberTransformMode.PAIR_DOTS
+        )
+        val numModesRow2 = listOf(
+            NumberTransformMode.REPEAT_2,
+            NumberTransformMode.REPEAT_3,
+            NumberTransformMode.REPEAT_4,
+            NumberTransformMode.REPEAT_CUSTOM
+        )
+        for (modeGroup in listOf(numModesRow1, numModesRow2)) {
+            val nRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (nm in modeGroup) {
+                val active = prefs.numberTransformMode == nm
+                val label = if (nm == NumberTransformMode.REPEAT_CUSTOM) {
+                    "تدبيل ×${prefs.numberRepeatCount}"
+                } else {
+                    nm.labelAr
+                }
+                nRow.addView(
+                    panelChoiceButton(label, active, "#0F766E") {
+                        vibrateKey()
+                        prefs.numberTransformMode = nm
+                        numberRawBuffer.clear()
+                        lastFormattedNumber = ""
+                        statusMessage = ""
+                        rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    },
+                    equalWeightParams()
+                )
+            }
+            settingsPanelContainer.addView(nRow, panelRowParams())
+        }
+        if (prefs.numberTransformMode == NumberTransformMode.REPEAT_CUSTOM) {
+            val customRepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            customRepRow.addView(
+                panelChoiceButton("−", false, "#334155") {
+                    vibrateKey()
+                    if (prefs.numberRepeatCount > 2) {
+                        prefs.numberRepeatCount -= 1
+                    }
+                    numberRawBuffer.clear()
+                    lastFormattedNumber = ""
+                    rebuildSettingsPanel()
+                    updateTopBarAndSuggestions()
+                },
+                equalWeightParams()
+            )
+            customRepRow.addView(
+                panelChoiceButton("تكرار: ×${prefs.numberRepeatCount}", true, "#0F766E") {},
+                equalWeightParams()
+            )
+            customRepRow.addView(
+                panelChoiceButton("+", false, "#334155") {
+                    vibrateKey()
+                    if (prefs.numberRepeatCount < 20) {
+                        prefs.numberRepeatCount += 1
+                    }
+                    numberRawBuffer.clear()
+                    lastFormattedNumber = ""
+                    rebuildSettingsPanel()
+                    updateTopBarAndSuggestions()
+                },
+                equalWeightParams()
+            )
+            settingsPanelContainer.addView(customRepRow, panelRowParams())
         }
 
         // Section 3: Theme & Height (Gboard)
@@ -3112,56 +3210,8 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
 
-        // Number Pad & Calculator: direct mode selector ([عادي] [عكس] [عكس صريح] [خانتين .] [تدبيل ×2/×3/×4/×N]), no word suggestions
+        // Number Pad & Calculator: keep top bar clean (settings live inside ⚙️), show only live math result
         if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
-            val numModes = listOf(
-                NumberTransformMode.NONE,
-                NumberTransformMode.REVERSE_ONLY,
-                NumberTransformMode.SOLID_PLUS_REVERSE,
-                NumberTransformMode.PAIR_DOTS,
-                NumberTransformMode.REPEAT_2,
-                NumberTransformMode.REPEAT_3,
-                NumberTransformMode.REPEAT_4,
-                NumberTransformMode.REPEAT_CUSTOM
-            )
-            for (nm in numModes) {
-                val active = prefs.numberTransformMode == nm
-                val bg = if (active) "#0F766E" else "#2A2C30"
-                val label = if (nm == NumberTransformMode.REPEAT_CUSTOM) {
-                    "تدبيل ×${prefs.numberRepeatCount}"
-                } else {
-                    nm.labelAr
-                }
-                contextBarContent.addView(createActionChip(label, bg) {
-                    vibrateKey()
-                    prefs.numberTransformMode = nm
-                    numberRawBuffer.clear()
-                    lastFormattedNumber = ""
-                    statusMessage = ""
-                    updateTopBarAndSuggestions()
-                })
-                if (nm == NumberTransformMode.REPEAT_CUSTOM && active) {
-                    contextBarContent.addView(createActionChip("−", "#334155") {
-                        vibrateKey()
-                        if (prefs.numberRepeatCount > 2) {
-                            prefs.numberRepeatCount -= 1
-                        }
-                        numberRawBuffer.clear()
-                        lastFormattedNumber = ""
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("+", "#334155") {
-                        vibrateKey()
-                        if (prefs.numberRepeatCount < 20) {
-                            prefs.numberRepeatCount += 1
-                        }
-                        numberRawBuffer.clear()
-                        lastFormattedNumber = ""
-                        updateTopBarAndSuggestions()
-                    })
-                }
-            }
-
             if (liveMath != null) {
                 contextBarContent.addView(createActionChip("🧮 ${liveMath.formattedResult}", "#0284C7") {
                     vibrateKey()
@@ -3205,35 +3255,10 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.SPLIT -> {
                 if (isSentenceBufferOpen) {
                     val bufStr = sentenceBuffer.toString()
-                    contextBarContent.addView(createActionChip("✅ فكك (${prefs.splitPatternMode.displayLabel(prefs.splitWordCount)})", "#0D9488") {
+                    contextBarContent.addView(createActionChip("✅ فكك", "#0D9488") {
                         vibrateKey()
                         commitSentenceBufferSplit()
                     })
-                    contextBarContent.addView(createActionChip("🔀 نمط", "#334155") {
-                        vibrateKey()
-                        val vals = SplitPatternMode.values()
-                        prefs.splitPatternMode = vals[(vals.indexOf(prefs.splitPatternMode) + 1) % vals.size]
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
-                    if (prefs.splitPatternMode.usesWordCount) {
-                        contextBarContent.addView(createActionChip("−", "#334155") {
-                            vibrateKey()
-                            if (prefs.splitWordCount > 1) {
-                                prefs.splitWordCount -= 1
-                                if (isSettingsPanelOpen) rebuildSettingsPanel()
-                                updateTopBarAndSuggestions()
-                            }
-                        })
-                        contextBarContent.addView(createActionChip("+", "#334155") {
-                            vibrateKey()
-                            if (prefs.splitWordCount < 10) {
-                                prefs.splitWordCount += 1
-                                if (isSettingsPanelOpen) rebuildSettingsPanel()
-                                updateTopBarAndSuggestions()
-                            }
-                        })
-                    }
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
                         isSentenceBufferOpen = false
@@ -3268,45 +3293,6 @@ class TafkeekInputMethodService : InputMethodService() {
                         contextBarContent.addView(createInfoLabel(bufStr, p.keyTextColor))
                     }
                 } else if (liveMath == null) {
-                    for (sp in SplitPatternMode.values()) {
-                        val active = prefs.splitPatternMode == sp
-                        val bg = if (active) "#0D9488" else "#2A2C30"
-                        val label = if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr
-                        contextBarContent.addView(createActionChip(label, bg) {
-                            vibrateKey()
-                            prefs.splitPatternMode = sp
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            if (isSettingsPanelOpen) rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        })
-                        if (active && sp.usesWordCount) {
-                            contextBarContent.addView(createActionChip("−", "#334155") {
-                                vibrateKey()
-                                if (prefs.splitWordCount > 1) {
-                                    prefs.splitWordCount -= 1
-                                    resetSplitPhraseState(baselineFromCursor = true)
-                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
-                                    updateTopBarAndSuggestions()
-                                }
-                            })
-                            contextBarContent.addView(createActionChip("+", "#334155") {
-                                vibrateKey()
-                                if (prefs.splitWordCount < 10) {
-                                    prefs.splitWordCount += 1
-                                    resetSplitPhraseState(baselineFromCursor = true)
-                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
-                                    updateTopBarAndSuggestions()
-                                }
-                            })
-                        }
-                    }
-                    if (prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT) {
-                        contextBarContent.addView(createActionChip("🔄 عبارة", "#334155") {
-                            vibrateKey()
-                            resetSplitPhraseState(baselineFromCursor = true)
-                            updateTopBarAndSuggestions()
-                        })
-                    }
                     contextBarContent.addView(createActionChip("📝 جملة", "#0F766E") {
                         vibrateKey()
                         isSentenceBufferOpen = true
@@ -3391,41 +3377,10 @@ class TafkeekInputMethodService : InputMethodService() {
                             updateTopBarAndSuggestions()
                         })
                     }
-                } else {
-                    contextBarContent.addView(createActionChip("✍️ طلب حر", "#7C3AED") {
-                        vibrateKey()
-                        isGameCommandOpen = true
-                        isSettingsPanelOpen = false
-                        renderBodyVisibility()
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(
-                        createActionChip(
-                            if (prefs.wordGameAutoInsert) "⚡ إدراج تلقائي" else "👆 بالضغط",
-                            if (prefs.wordGameAutoInsert) "#0D9488" else "#334155"
-                        ) {
-                            vibrateKey()
-                            prefs.wordGameAutoInsert = !prefs.wordGameAutoInsert
-                            updateTopBarAndSuggestions()
-                        }
-                    )
                 }
             }
             KeyboardMode.UNSCRAMBLE -> {
                 val filter = prefs.unscrambleWordCountFilter
-                val nextFilter = when (filter) {
-                    UnscrambleWordCountFilter.ANY -> UnscrambleWordCountFilter.ONE
-                    UnscrambleWordCountFilter.ONE -> UnscrambleWordCountFilter.TWO
-                    UnscrambleWordCountFilter.TWO -> UnscrambleWordCountFilter.THREE
-                    UnscrambleWordCountFilter.THREE -> UnscrambleWordCountFilter.ANY
-                }
-                contextBarContent.addView(createActionChip("🔢 ${filter.labelAr}", "#047857") {
-                    vibrateKey()
-                    prefs.unscrambleWordCountFilter = nextFilter
-                    refreshUnscrambleFromClipboard(force = true)
-                    updateTopBarAndSuggestions()
-                })
-
                 val query = unscrambleBuffer.toString()
                 if (query.isNotEmpty()) {
                     val solutions = UnscramblerEngine.solve(
@@ -3495,17 +3450,6 @@ class TafkeekInputMethodService : InputMethodService() {
                     solveEmojisFromClipboardNow()
                 })
 
-                for (fm in EmojiFormatMode.values()) {
-                    val active = prefs.emojiFormatMode == fm
-                    contextBarContent.addView(createActionChip(fm.labelAr, if (active) "#BE185D" else "#2A2C30") {
-                        vibrateKey()
-                        prefs.emojiFormatMode = fm
-                        refreshEmojisFromClipboard()
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
-                }
-
                 val undoTxt = lastEmojisUndo
                 if (undoTxt != null) {
                     contextBarContent.addView(createActionChip("↩ تراجع", "#475569") {
@@ -3567,18 +3511,6 @@ class TafkeekInputMethodService : InputMethodService() {
                             triggerOnlineQuestionSearch(trimmedQ, forTypedBuffer = true, bypassCache = true)
                         })
                     }
-                    contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
-                        vibrateKey()
-                        prefs.questionAnswerSplit = false
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
-                        vibrateKey()
-                        prefs.questionAnswerSplit = true
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
                         onlineSearchRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -3662,19 +3594,6 @@ class TafkeekInputMethodService : InputMethodService() {
                         contextBarContent.addView(createActionChip("🌐 ...", "#334155") {})
                     }
 
-                    contextBarContent.addView(createActionChip("صريح", if (!prefs.questionAnswerSplit) "#4F46E5" else "#2A2C30") {
-                        vibrateKey()
-                        prefs.questionAnswerSplit = false
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
-                    contextBarContent.addView(createActionChip("مفكك", if (prefs.questionAnswerSplit) "#0D9488" else "#2A2C30") {
-                        vibrateKey()
-                        prefs.questionAnswerSplit = true
-                        if (isSettingsPanelOpen) rebuildSettingsPanel()
-                        updateTopBarAndSuggestions()
-                    })
-
                     val clipForSearch = lastCopiedQuestionClip
                     val searchTarget = when {
                         !clipForSearch.isNullOrBlank() && clipForSearch != dismissedQuestionClip -> clipForSearch
@@ -3724,21 +3643,7 @@ class TafkeekInputMethodService : InputMethodService() {
             }
             KeyboardMode.CALCULATOR -> Unit
             KeyboardMode.NORMAL -> {
-                if (prefs.normalWordRepeatCount > 1) {
-                    for ((cnt, lbl) in listOf(1 to "عادي", 2 to "×2", 3 to "×3", 4 to "×4")) {
-                        val active = prefs.normalWordRepeatCount == cnt
-                        contextBarContent.addView(createActionChip(lbl, if (active) "#2563EB" else "#2A2C30") {
-                            vibrateKey()
-                            prefs.normalWordRepeatCount = cnt
-                            normalRepeatRawBuffer.clear()
-                            lastNormalRepeatFormatted = ""
-                            normalComposingBuffer.clear()
-                            if (isSettingsPanelOpen) rebuildSettingsPanel()
-                            updateTopBarAndSuggestions()
-                        })
-                    }
-                    return
-                }
+                if (prefs.normalWordRepeatCount > 1) return
                 val typingWord = normalComposingBuffer.toString()
                 if (typingWord.isNotEmpty()) {
                     val res = AutoCorrector.suggest(typingWord)
@@ -3894,27 +3799,6 @@ class TafkeekInputMethodService : InputMethodService() {
         contextBarContent.addView(makeSlotView(centerSlot, isCenterStrong = true), slotParams())
         contextBarContent.addView(makeVerticalDivider(), divParams())
         contextBarContent.addView(makeSlotView(leftSlot, isCenterStrong = false), slotParams())
-        contextBarContent.addView(makeVerticalDivider(), divParams())
-        contextBarContent.addView(
-            TextView(this).apply {
-                text = "🔁"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                val rippleColor = ColorStateList.valueOf(Color.parseColor("#30FFFFFF"))
-                background = RippleDrawable(rippleColor, null, null)
-                setOnClickListener {
-                    vibrateKey()
-                    commitPendingBuffersRaw()
-                    prefs.normalWordRepeatCount = 2
-                    normalRepeatRawBuffer.clear()
-                    lastNormalRepeatFormatted = ""
-                    normalComposingBuffer.clear()
-                    if (isSettingsPanelOpen) rebuildSettingsPanel()
-                    updateTopBarAndSuggestions()
-                }
-            },
-            LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.MATCH_PARENT)
-        )
     }
 
     private fun openAppForMicPermission() {
