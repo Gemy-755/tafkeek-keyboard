@@ -3210,8 +3210,59 @@ class TafkeekInputMethodService : InputMethodService() {
             )
         }
 
-        // Number Pad & Calculator: keep top bar clean (settings live inside ⚙️), show only live math result
+        // Number Pad & Calculator: direct mode selector right in the top bar
         if (currentPage == LayoutPage.NUMBERS || mode == KeyboardMode.CALCULATOR) {
+            val numModes = listOf(
+                NumberTransformMode.NONE,
+                NumberTransformMode.REVERSE_ONLY,
+                NumberTransformMode.SOLID_PLUS_REVERSE,
+                NumberTransformMode.PAIR_DOTS,
+                NumberTransformMode.REPEAT_2,
+                NumberTransformMode.REPEAT_3,
+                NumberTransformMode.REPEAT_4,
+                NumberTransformMode.REPEAT_CUSTOM
+            )
+            for (nm in numModes) {
+                val active = prefs.numberTransformMode == nm
+                val bg = if (active) "#0F766E" else "#2A2C30"
+                val label = if (nm == NumberTransformMode.REPEAT_CUSTOM) {
+                    "تدبيل ×${prefs.numberRepeatCount}"
+                } else {
+                    nm.labelAr
+                }
+                contextBarContent.addView(createActionChip(label, bg) {
+                    vibrateKey()
+                    prefs.numberTransformMode = nm
+                    numberRawBuffer.clear()
+                    lastFormattedNumber = ""
+                    statusMessage = ""
+                    if (isSettingsPanelOpen) rebuildSettingsPanel()
+                    updateTopBarAndSuggestions()
+                })
+                if (nm == NumberTransformMode.REPEAT_CUSTOM && active) {
+                    contextBarContent.addView(createActionChip("−", "#334155") {
+                        vibrateKey()
+                        if (prefs.numberRepeatCount > 2) {
+                            prefs.numberRepeatCount -= 1
+                        }
+                        numberRawBuffer.clear()
+                        lastFormattedNumber = ""
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                    contextBarContent.addView(createActionChip("+", "#334155") {
+                        vibrateKey()
+                        if (prefs.numberRepeatCount < 20) {
+                            prefs.numberRepeatCount += 1
+                        }
+                        numberRawBuffer.clear()
+                        lastFormattedNumber = ""
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                }
+            }
+
             if (liveMath != null) {
                 contextBarContent.addView(createActionChip("🧮 ${liveMath.formattedResult}", "#0284C7") {
                     vibrateKey()
@@ -3255,10 +3306,35 @@ class TafkeekInputMethodService : InputMethodService() {
             KeyboardMode.SPLIT -> {
                 if (isSentenceBufferOpen) {
                     val bufStr = sentenceBuffer.toString()
-                    contextBarContent.addView(createActionChip("✅ فكك", "#0D9488") {
+                    contextBarContent.addView(createActionChip("✅ فكك (${prefs.splitPatternMode.displayLabel(prefs.splitWordCount)})", "#0D9488") {
                         vibrateKey()
                         commitSentenceBufferSplit()
                     })
+                    contextBarContent.addView(createActionChip("🔀 نمط", "#334155") {
+                        vibrateKey()
+                        val vals = SplitPatternMode.values()
+                        prefs.splitPatternMode = vals[(vals.indexOf(prefs.splitPatternMode) + 1) % vals.size]
+                        if (isSettingsPanelOpen) rebuildSettingsPanel()
+                        updateTopBarAndSuggestions()
+                    })
+                    if (prefs.splitPatternMode.usesWordCount) {
+                        contextBarContent.addView(createActionChip("−", "#334155") {
+                            vibrateKey()
+                            if (prefs.splitWordCount > 1) {
+                                prefs.splitWordCount -= 1
+                                if (isSettingsPanelOpen) rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            }
+                        })
+                        contextBarContent.addView(createActionChip("+", "#334155") {
+                            vibrateKey()
+                            if (prefs.splitWordCount < 10) {
+                                prefs.splitWordCount += 1
+                                if (isSettingsPanelOpen) rebuildSettingsPanel()
+                                updateTopBarAndSuggestions()
+                            }
+                        })
+                    }
                     contextBarContent.addView(createActionChip("✕", "#475569") {
                         vibrateKey()
                         isSentenceBufferOpen = false
@@ -3293,6 +3369,45 @@ class TafkeekInputMethodService : InputMethodService() {
                         contextBarContent.addView(createInfoLabel(bufStr, p.keyTextColor))
                     }
                 } else if (liveMath == null) {
+                    for (sp in SplitPatternMode.values()) {
+                        val active = prefs.splitPatternMode == sp
+                        val bg = if (active) "#0D9488" else "#2A2C30"
+                        val label = if (active) sp.displayLabel(prefs.splitWordCount) else sp.labelAr
+                        contextBarContent.addView(createActionChip(label, bg) {
+                            vibrateKey()
+                            prefs.splitPatternMode = sp
+                            resetSplitPhraseState(baselineFromCursor = true)
+                            if (isSettingsPanelOpen) rebuildSettingsPanel()
+                            updateTopBarAndSuggestions()
+                        })
+                        if (active && sp.usesWordCount) {
+                            contextBarContent.addView(createActionChip("−", "#334155") {
+                                vibrateKey()
+                                if (prefs.splitWordCount > 1) {
+                                    prefs.splitWordCount -= 1
+                                    resetSplitPhraseState(baselineFromCursor = true)
+                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
+                                    updateTopBarAndSuggestions()
+                                }
+                            })
+                            contextBarContent.addView(createActionChip("+", "#334155") {
+                                vibrateKey()
+                                if (prefs.splitWordCount < 10) {
+                                    prefs.splitWordCount += 1
+                                    resetSplitPhraseState(baselineFromCursor = true)
+                                    if (isSettingsPanelOpen) rebuildSettingsPanel()
+                                    updateTopBarAndSuggestions()
+                                }
+                            })
+                        }
+                    }
+                    if (prefs.splitPatternMode != SplitPatternMode.ALL_SPLIT) {
+                        contextBarContent.addView(createActionChip("🔄 عبارة", "#334155") {
+                            vibrateKey()
+                            resetSplitPhraseState(baselineFromCursor = true)
+                            updateTopBarAndSuggestions()
+                        })
+                    }
                     contextBarContent.addView(createActionChip("📝 جملة", "#0F766E") {
                         vibrateKey()
                         isSentenceBufferOpen = true
