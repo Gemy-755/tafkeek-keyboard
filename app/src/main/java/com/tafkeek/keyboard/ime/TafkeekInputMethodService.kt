@@ -4576,7 +4576,19 @@ class TafkeekInputMethodService : InputMethodService() {
                                 onLongPress()
                             } else if (!variants.isNullOrEmpty()) {
                                 vibrateKey()
-                                val shown = showVariantsPopup(v, variants)
+                                if (firedOnDown) {
+                                    handleBackspace(vibrate = false)
+                                    firedOnDown = false
+                                }
+                                val shown = showVariantsPopup(v, variants) { variant ->
+                                    activePopup = null
+                                    activeVariantButtons = emptyList()
+                                    if (firedOnDown) {
+                                        handleBackspace(vibrate = false)
+                                        firedOnDown = false
+                                    }
+                                    handleCharacterKey(variant)
+                                }
                                 activePopup = shown.first
                                 activeVariantButtons = shown.second
                             }
@@ -4638,6 +4650,7 @@ class TafkeekInputMethodService : InputMethodService() {
                         if (matched != null) {
                             if (firedOnDown) {
                                 handleBackspace(vibrate = false)
+                                firedOnDown = false
                             }
                             handleCharacterKey(matched.second)
                             popup.dismiss()
@@ -4854,7 +4867,11 @@ class TafkeekInputMethodService : InputMethodService() {
         return combined.ifEmpty { null }
     }
 
-    private fun showVariantsPopup(anchor: View, variants: List<String>): Pair<PopupWindow, List<Pair<TextView, String>>> {
+    private fun showVariantsPopup(
+        anchor: View,
+        variants: List<String>,
+        onSelect: (String) -> Unit
+    ): Pair<PopupWindow, List<Pair<TextView, String>>> {
         val p = palette()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4879,8 +4896,8 @@ class TafkeekInputMethodService : InputMethodService() {
                 setPadding(dp(12), dp(4), dp(12), dp(4))
                 background = keyDrawable(p.keyBg, cornerDp = 8)
                 setOnClickListener {
-                    handleCharacterKey(variant)
                     popup.dismiss()
+                    onSelect(variant)
                 }
             }
             buttons.add(btn to variant)
